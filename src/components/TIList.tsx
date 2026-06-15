@@ -269,21 +269,21 @@ export function TIList({ customers, tiCustomers }: TIListProps) {
                           <div className="text-amber-600 font-bold font-mono text-[10px] sm:text-xs xl:text-sm truncate" title={tiDevices[0]}>
                             {tiDevices[0] || '-'}
                           </div>
-                          <div className={twMerge("font-bold font-mono text-[10px] sm:text-xs", tiExpiries[0] && isExpiringSoonOrOverdue(tiExpiries[0]) ? "text-red-600 bg-red-50 px-1.5 py-0.5 rounded w-fit" : tiExpiries[0] && isExpiringInCurrentYear(tiExpiries[0]) ? "text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded w-fit" : "text-slate-600")}>
+                          <div className={twMerge("font-bold font-mono text-[10px] sm:text-xs", tiExpiries[0] && isExpiringSoonOrOverdue(tiExpiries[0]) ? "text-red-600 bg-red-50 px-1.5 py-0.5 rounded w-fit" : tiExpiries[0] && isExpiringInCurrentYear(tiExpiries[0]) ? "text-red-500 bg-red-100 px-1.5 py-0.5 rounded w-fit" : "text-slate-600")}>
                             {tiExpiries[0] || '-'}
                           </div>
 
                           <div className="text-amber-600 font-bold font-mono text-[10px] sm:text-xs xl:text-sm truncate" title={tiDevices[1]}>
                             {tiDevices[1] || '-'}
                           </div>
-                          <div className={twMerge("font-bold font-mono text-[10px] sm:text-xs", tiExpiries[1] && isExpiringSoonOrOverdue(tiExpiries[1]) ? "text-red-600 bg-red-50 px-1.5 py-0.5 rounded w-fit" : tiExpiries[1] && isExpiringInCurrentYear(tiExpiries[1]) ? "text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded w-fit" : "text-slate-600")}>
+                          <div className={twMerge("font-bold font-mono text-[10px] sm:text-xs", tiExpiries[1] && isExpiringSoonOrOverdue(tiExpiries[1]) ? "text-red-600 bg-red-50 px-1.5 py-0.5 rounded w-fit" : tiExpiries[1] && isExpiringInCurrentYear(tiExpiries[1]) ? "text-red-500 bg-red-100 px-1.5 py-0.5 rounded w-fit" : "text-slate-600")}>
                             {tiExpiries[1] || '-'}
                           </div>
 
                           <div className="text-amber-600 font-bold font-mono text-[10px] sm:text-xs xl:text-sm truncate" title={tiDevices[2]}>
                             {tiDevices[2] || '-'}
                           </div>
-                          <div className={twMerge("font-bold font-mono text-[10px] sm:text-xs", tiExpiries[2] && isExpiringSoonOrOverdue(tiExpiries[2]) ? "text-red-600 bg-red-50 px-1.5 py-0.5 rounded w-fit" : tiExpiries[2] && isExpiringInCurrentYear(tiExpiries[2]) ? "text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded w-fit" : "text-slate-600")}>
+                          <div className={twMerge("font-bold font-mono text-[10px] sm:text-xs", tiExpiries[2] && isExpiringSoonOrOverdue(tiExpiries[2]) ? "text-red-600 bg-red-50 px-1.5 py-0.5 rounded w-fit" : tiExpiries[2] && isExpiringInCurrentYear(tiExpiries[2]) ? "text-red-500 bg-red-100 px-1.5 py-0.5 rounded w-fit" : "text-slate-600")}>
                             {tiExpiries[2] || '-'}
                           </div>
                         </div>
