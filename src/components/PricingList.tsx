@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, ReactNode } from 'react';
 import { Customer } from '../types/customer';
-import { Users, Box, GitCompare, Activity, Settings2, Zap, Building2 } from 'lucide-react';
+import { Users, Box, GitCompare, Activity, Settings2, Zap, Building2, CheckCircle2 } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { Details } from './Details';
 
-export type PricingMode = 'all' | 'stations' | 'types' | 'tiRatios' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect';
+export type PricingMode = 'all' | 'stations' | 'types' | 'tiRatios' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'changed';
 
 export function PricingList({ customers }: { customers: Customer[] }) {
   const [viewMode, setViewMode] = useState<PricingMode>('all');
@@ -12,11 +12,7 @@ export function PricingList({ customers }: { customers: Customer[] }) {
   const pricingCustomers = useMemo(() => {
     return customers.filter(c => {
       if (c.status === 'removed') return false;
-      const p = String(c.priceString).trim().replace(/\s+/g, '').toUpperCase();
-      return p === "BT:100%*KDDV-A;CD:100%*KDDV-A;TD:100%*KDDV-A" || 
-             p === "BT:100%*SXBT-A;CD:100%*SXBT-A;TD:100%*SXBT-A" || 
-             p === "BT:100%*3007-KDDV-A;CD:100%*5174-KDDV-A;TD:100%*1830-KDDV-A" ||
-             p === "BT:100%*1896-SXBT-A;CD:100%*3474-SXBT-A;TD:100%*1241-SXBT-A";
+      return c.isInPricingSheet;
     });
   }, [customers]);
 
@@ -25,12 +21,29 @@ export function PricingList({ customers }: { customers: Customer[] }) {
     const totalStations = new Set(pricingCustomers.map(c => c.stationCode).filter(Boolean)).size;
     const totalTypes = new Set(pricingCustomers.map(c => c.typeCode).filter(Boolean)).size;
     const totalTiRatios = new Set(pricingCustomers.map(c => c.tiRatio).filter(Boolean)).size;
-    const phase1Direct = pricingCustomers.filter(c => String(c.phases).includes('1') && String(c.directIndirectType).toLowerCase().includes('trực tiếp')).length;
-    const phase1Indirect = pricingCustomers.filter(c => String(c.phases).includes('1') && String(c.directIndirectType).toLowerCase().includes('gián tiếp')).length;
-    const phase3Direct = pricingCustomers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('trực tiếp')).length;
-    const phase3Indirect = pricingCustomers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('gián tiếp')).length;
+    
+    const phase1DirectList = pricingCustomers.filter(c => String(c.phases).includes('1') && String(c.directIndirectType).toLowerCase().includes('trực tiếp'));
+    const phase1IndirectList = pricingCustomers.filter(c => String(c.phases).includes('1') && String(c.directIndirectType).toLowerCase().includes('gián tiếp'));
+    const phase3DirectList = pricingCustomers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('trực tiếp'));
+    const phase3IndirectList = pricingCustomers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('gián tiếp'));
+
+    const phase1Direct = phase1DirectList.length;
+    const phase1Indirect = phase1IndirectList.length;
+    const phase3Direct = phase3DirectList.length;
+    const phase3Indirect = phase3IndirectList.length;
+
+    const phase1DirectChanged = phase1DirectList.filter(c => c.hasPricingChanged).length;
+    const phase1IndirectChanged = phase1IndirectList.filter(c => c.hasPricingChanged).length;
+    const phase3DirectChanged = phase3DirectList.filter(c => c.hasPricingChanged).length;
+    const phase3IndirectChanged = phase3IndirectList.filter(c => c.hasPricingChanged).length;
+
+    const changedCount = pricingCustomers.filter(c => c.hasPricingChanged).length;
   
-    return { totalCustomers, totalStations, totalTypes, totalTiRatios, phase1Direct, phase1Indirect, phase3Direct, phase3Indirect };
+    return { 
+      totalCustomers, totalStations, totalTypes, totalTiRatios, 
+      phase1Direct, phase1Indirect, phase3Direct, phase3Indirect, changedCount,
+      phase1DirectChanged, phase1IndirectChanged, phase3DirectChanged, phase3IndirectChanged
+    };
   }, [pricingCustomers]);
 
   return (
@@ -50,6 +63,13 @@ export function PricingList({ customers }: { customers: Customer[] }) {
             value={stats.totalCustomers}
             onClick={() => setViewMode('all')}
             active={viewMode === 'all'}
+          />
+          <StatCard
+            icon={CheckCircle2}
+            title="Khách Hàng Đã Thay"
+            value={stats.changedCount}
+            onClick={() => setViewMode('changed')}
+            active={viewMode === 'changed'}
           />
           <StatCard
             icon={Building2}
@@ -76,6 +96,7 @@ export function PricingList({ customers }: { customers: Customer[] }) {
             icon={Zap}
             title="1 Pha Trực Tiếp"
             value={stats.phase1Direct}
+            subValue={`(Đã thay: ${stats.phase1DirectChanged})`}
             onClick={() => setViewMode('phase1Direct')}
             active={viewMode === 'phase1Direct'}
           />
@@ -83,6 +104,7 @@ export function PricingList({ customers }: { customers: Customer[] }) {
             icon={Settings2}
             title="1 Pha Gián Tiếp"
             value={stats.phase1Indirect}
+            subValue={`(Đã thay: ${stats.phase1IndirectChanged})`}
             onClick={() => setViewMode('phase1Indirect')}
             active={viewMode === 'phase1Indirect'}
           />
@@ -90,6 +112,7 @@ export function PricingList({ customers }: { customers: Customer[] }) {
             icon={Activity}
             title="3 Pha Trực Tiếp"
             value={stats.phase3Direct}
+            subValue={`(Đã thay: ${stats.phase3DirectChanged})`}
             onClick={() => setViewMode('phase3Direct')}
             active={viewMode === 'phase3Direct'}
           />
@@ -97,6 +120,7 @@ export function PricingList({ customers }: { customers: Customer[] }) {
             icon={Settings2}
             title="3 Pha Gián Tiếp"
             value={stats.phase3Indirect}
+            subValue={`(Đã thay: ${stats.phase3IndirectChanged})`}
             onClick={() => setViewMode('phase3Indirect')}
             active={viewMode === 'phase3Indirect'}
           />
@@ -104,13 +128,13 @@ export function PricingList({ customers }: { customers: Customer[] }) {
       </div>
       
       <div className="flex-1 overflow-hidden relative">
-        <Details customers={pricingCustomers} mode={viewMode} />
+        <Details customers={pricingCustomers} mode={viewMode} isPricingTab={true} />
       </div>
     </div>
   );
 }
 
-function StatCard({ icon: Icon, title, value, onClick, active = false }: { icon: any, title: string, value: number, onClick: () => void, active?: boolean }) {
+function StatCard({ icon: Icon, title, value, subValue, onClick, active = false }: { icon: any, title: string, value: number, subValue?: string | ReactNode, onClick: () => void, active?: boolean }) {
   return (
     <div 
       onClick={onClick}
@@ -134,12 +158,19 @@ function StatCard({ icon: Icon, title, value, onClick, active = false }: { icon:
         )}>
           {title}
         </p>
-        <h3 className={twMerge(
-          "text-lg sm:text-xl font-black mt-0.5",
-          active ? "text-indigo-900" : "text-slate-900"
-        )}>
-          {value}
-        </h3>
+        <div className="flex items-baseline gap-2 mt-0.5">
+          <h3 className={twMerge(
+            "text-lg sm:text-xl font-black",
+            active ? "text-indigo-900" : "text-slate-900"
+          )}>
+            {value}
+          </h3>
+          {subValue !== undefined && (
+            <span className="text-xs font-bold text-red-500">
+              {subValue}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -37,6 +37,7 @@ export function useGoogleSheets(accessToken: string | null) {
         let tiSheetTitle = null;
         let sourcePointsSheetTitle = null;
         let tiDauNguonSheetTitle = null;
+        let pricingChangeSheetTitle = null;
         for (const s of metaData.sheets) {
           const title = `${s.properties.title}`.toLowerCase();
           if (title.includes('ti') && !title.includes('đầu nguồn')) {
@@ -47,6 +48,9 @@ export function useGoogleSheets(accessToken: string | null) {
           }
           if (title.includes('ti') && title.includes('đầu nguồn')) {
             tiDauNguonSheetTitle = s.properties.title;
+          }
+          if (title.includes('thay đổi biểu giá')) {
+            pricingChangeSheetTitle = s.properties.title;
           }
           if (s.properties.sheetId === 1131885151) tiSheetTitle = s.properties.title;
           if (s.properties.sheetId === 1880586484) sourcePointsSheetTitle = s.properties.title;
@@ -136,6 +140,37 @@ export function useGoogleSheets(accessToken: string | null) {
         }
         
         let fetchedTiData: any[] = [];
+        if (pricingChangeSheetTitle) {
+          try {
+            const prcRes = await fetch(
+              `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${encodeURIComponent(pricingChangeSheetTitle)}!A2:AA`,
+              { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+            if (prcRes.ok) {
+              const rawPrcData = await prcRes.json();
+              if (rawPrcData.values && Array.isArray(rawPrcData.values)) {
+                const oldMeters = new Map(rawPrcData.values.map((r: any[]) => [String(r[10] || '').trim(), String(r[2] || '').trim()]));
+                parsed = parsed.map(c => {
+                  const cusCode = String(c.customerCode || '').trim();
+                  const currentDev = String(c.deviceNumber || '').trim();
+                  let hasPricingChanged = false;
+                  let isInPricingSheet = false;
+                  if (cusCode && oldMeters.has(cusCode)) {
+                    isInPricingSheet = true;
+                    const oldDev = oldMeters.get(cusCode);
+                    if (oldDev && oldDev !== currentDev) {
+                      hasPricingChanged = true;
+                    }
+                  }
+                  return { ...c, hasPricingChanged, isInPricingSheet };
+                });
+              }
+            }
+          } catch (e) {
+            console.error("Failed to fetch pricing change sheet", e);
+          }
+        }
+
         if (tiSheetTitle) {
           try {
             const tiRes = await fetch(
@@ -261,14 +296,16 @@ export function useGoogleSheets(accessToken: string | null) {
         const url3 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=1131885151`;
         const url4 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=1880586484`;
         const url5 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=766458961`;
+        const url6 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20thay%20%C4%91%E1%BB%95i%20bi%E1%BB%83u%20gi%C3%A1`;
 
         try {
-          const [text1, text2, text3, text4, text5] = await Promise.all([
+          const [text1, text2, text3, text4, text5, text6] = await Promise.all([
             fetch(url1).then(r => r.text()),
             fetch(url2).then(r => r.text()),
             fetch(url3).then(r => r.text()).catch(() => ''),
             fetch(url4).then(r => r.text()).catch(() => ''),
-            fetch(url5).then(r => r.text()).catch(() => '')
+            fetch(url5).then(r => r.text()).catch(() => ''),
+            fetch(url6).then(r => r.text()).catch(() => '')
           ]);
 
           let parsedMain: Customer[] = [];
@@ -440,6 +477,33 @@ export function useGoogleSheets(accessToken: string | null) {
               .map(c2 => ({ ...c2, status: 'removed' as const }));
 
             parsedMain = [...enrichedMain, ...removedCustomers];
+          }
+
+          if (text6) {
+            Papa.parse(text6, {
+              header: false,
+              skipEmptyLines: true,
+              complete: (results) => {
+                const data = results.data as string[][];
+                if (data.length > 0) {
+                  const oldMeters = new Map(data.map(r => [String(r[10] || '').trim(), String(r[2] || '').trim()]));
+                  parsedMain = parsedMain.map(c => {
+                    const cusCode = String(c.customerCode || '').trim();
+                    const currentDev = String(c.deviceNumber || '').trim();
+                    let hasPricingChanged = false;
+                    let isInPricingSheet = false;
+                    if (cusCode && oldMeters.has(cusCode)) {
+                      isInPricingSheet = true;
+                      const oldDev = oldMeters.get(cusCode);
+                      if (oldDev && oldDev !== currentDev) {
+                        hasPricingChanged = true;
+                      }
+                    }
+                    return { ...c, hasPricingChanged, isInPricingSheet };
+                  });
+                }
+              }
+            });
           }
 
           setTiCustomers(fetchedTiData);

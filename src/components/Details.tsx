@@ -9,10 +9,11 @@ import { FieldWorkSection } from './FieldWorkSection';
 
 interface DetailsProps {
   customers: Customer[];
-  mode: 'books' | 'stations' | 'all' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'excludeSpecificPrices' | 'periodic2026' | 'replaced2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE';
+  mode: 'books' | 'stations' | 'all' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'excludeSpecificPrices' | 'periodic2026' | 'replaced2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'changed';
+  isPricingTab?: boolean;
 }
 
-export function Details({ customers, mode }: DetailsProps) {
+export function Details({ customers, mode, isPricingTab }: DetailsProps) {
   const [selectedBookCode, setSelectedBookCode] = useState<string | null>(null);
   const [selectedCustomerCode, setSelectedCustomerCode] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -110,6 +111,8 @@ export function Details({ customers, mode }: DetailsProps) {
       groups['3 Pha Trực Tiếp'] = customers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('trực tiếp'));
     } else if (mode === 'phase3Indirect') {
       groups['3 Pha Gián Tiếp'] = customers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('gián tiếp'));
+    } else if (mode === 'changed') {
+      groups['Khách Hàng Đã Thay'] = customers.filter(c => c.hasPricingChanged);
     } else if (mode === 'excludeSpecificPrices') {
       groups['KH Không Thuộc Nhóm Đổi Giá'] = customers.filter(c => {
         const p = String(c.priceString).replace(/\s+/g, '').toUpperCase();
@@ -174,10 +177,9 @@ export function Details({ customers, mode }: DetailsProps) {
     return activeBookCustomers.find(c => c.customerCode === selectedCustomerCode) || null;
   }, [activeBookCustomers, selectedCustomerCode]);
 
-  const handleExportExcel = () => {
-    if (!activeBookCustomers || activeBookCustomers.length === 0) return;
-
-    const exportData = activeBookCustomers.map(c => ({
+  const exportToExcelFile = (customersList: Customer[], fileName: string) => {
+    if (!customersList || customersList.length === 0) return;
+    const exportData = customersList.map(c => ({
       "Mã đơn vị": c.unitCode,
       "Mã thiết bị": c.deviceCode,
       "số thiết bị": c.deviceNumber,
@@ -212,8 +214,34 @@ export function Details({ customers, mode }: DetailsProps) {
     XLSX.utils.book_append_sheet(workbook, worksheet, "KhachHang");
     
     // Generate valid filename string
+    const fileNameSafeLabel = String(fileName).replace(/[\/\\?%*:|"<>]/g, '-');
+    XLSX.writeFile(workbook, `${fileNameSafeLabel}.xlsx`);
+  };
+
+  const handleExportExcel = () => {
+    if (!activeBookCustomers || activeBookCustomers.length === 0) return;
+
+    if (isPricingTab && ['phase1Direct', 'phase1Indirect', 'phase3Direct', 'phase3Indirect'].includes(mode)) {
+      const changedCustomers = activeBookCustomers.filter(c => c.hasPricingChanged);
+      const unchangedCustomers = activeBookCustomers.filter(c => !c.hasPricingChanged);
+
+      let phaseName = mode === 'phase1Direct' ? '1_Pha_Truc_Tiep' : 
+                      mode === 'phase1Indirect' ? '1_Pha_Gian_Tiep' : 
+                      mode === 'phase3Direct' ? '3_Pha_Truc_Tiep' : '3_Pha_Gian_Tiep';
+
+      const fileNamePrefix = String(selectedBookCode || 'DanhSach').replace(/[\/\\?%*:|"<>]/g, '-');
+
+      if (changedCustomers.length > 0) {
+        exportToExcelFile(changedCustomers, `DanhSach_${fileNamePrefix}_${phaseName}_Da_Thay`);
+      }
+      if (unchangedCustomers.length > 0) {
+        exportToExcelFile(unchangedCustomers, `DanhSach_${fileNamePrefix}_${phaseName}_Chua_Thay`);
+      }
+      return;
+    }
+
     const fileNameSafeLabel = String(selectedBookCode || 'DanhSach').replace(/[\/\\?%*:|"<>]/g, '-');
-    XLSX.writeFile(workbook, `Danh_Sach_${fileNameSafeLabel}.xlsx`);
+    exportToExcelFile(activeBookCustomers, `Danh_Sach_${fileNameSafeLabel}`);
   };
 
   return (
@@ -308,6 +336,7 @@ export function Details({ customers, mode }: DetailsProps) {
             const isSelected = selectedCustomerCode === customer.customerCode;
             const hasChanges = customer.changes && Object.keys(customer.changes).length > 0;
             const shouldHighlight = mode === 'replaced2026' && hasChanges;
+            const isPricingChangedHighlight = customer.hasPricingChanged;
 
             return (
               <div 
@@ -319,8 +348,8 @@ export function Details({ customers, mode }: DetailsProps) {
                 className={twMerge(
                   "p-4 border-b cursor-pointer transition-colors",
                   isSelected 
-                    ? (shouldHighlight ? "bg-amber-50 ring-1 ring-inset ring-amber-300 border-amber-200" : "bg-white ring-1 ring-inset ring-indigo-200 border-slate-100") 
-                    : (shouldHighlight ? "bg-amber-50/50 hover:bg-amber-100/50 border-amber-100" : "bg-slate-50 hover:bg-slate-100/50 border-slate-100")
+                    ? (shouldHighlight ? "bg-amber-50 ring-1 ring-inset ring-amber-300 border-amber-200" : isPricingChangedHighlight ? "bg-red-50 ring-1 ring-inset ring-red-300 border-red-200" : "bg-white ring-1 ring-inset ring-indigo-200 border-slate-100") 
+                    : (shouldHighlight ? "bg-amber-50/50 hover:bg-amber-100/50 border-amber-100" : isPricingChangedHighlight ? "bg-red-50/50 hover:bg-red-100/50 border-red-100" : "bg-slate-50 hover:bg-slate-100/50 border-slate-100")
                 )}
               >
                 <div className="flex justify-between items-start mb-1">
@@ -328,12 +357,13 @@ export function Details({ customers, mode }: DetailsProps) {
                     <span className={twMerge(
                       "text-[10px] font-mono font-bold",
                       isSelected 
-                        ? (shouldHighlight ? "text-amber-600" : "text-indigo-500") 
-                        : (shouldHighlight ? "text-amber-600" : "text-slate-400")
+                        ? (shouldHighlight ? "text-amber-600" : isPricingChangedHighlight ? "text-red-500" : "text-indigo-500") 
+                        : (shouldHighlight ? "text-amber-600" : isPricingChangedHighlight ? "text-red-500" : "text-slate-400")
                     )}>
                       {customer.customerCode}
                     </span>
                     {shouldHighlight && <span className="text-[8px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-600 font-bold uppercase truncate max-w-[80px]">Có Đổi</span>}
+                    {isPricingChangedHighlight && <span className="text-[8px] px-1.5 py-0.5 rounded bg-red-100 text-red-600 font-bold uppercase truncate max-w-[80px]">Đã Thay</span>}
                   </div>
                   <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">ĐV: {customer.unitCode || '-'}</span>
                 </div>

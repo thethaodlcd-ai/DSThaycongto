@@ -29,6 +29,8 @@ export interface Customer {
   isReplaced?: boolean; // Đã thay
   changes?: Record<string, { old: string, new: string }>; // Store old and new values for changed fields
   status?: 'existing' | 'new' | 'removed'; // Trạng thái tồn tại giữa 2 file
+  hasPricingChanged?: boolean; // Khách Hàng Đã Thay (Biểu giá)
+  isInPricingSheet?: boolean; // Co mat trong Danh Sách Thay Đổi Biểu Giá
   
   // Aliases for compatibility
   address?: string;
