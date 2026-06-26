@@ -70,6 +70,14 @@ export function PeriodicList({ customers }: { customers: Customer[] }) {
             active={viewMode === 'all'}
           />
           <StatCard
+            icon={CheckCircle}
+            title="Khách Hàng Đã Thay"
+            value={stats.replacedCount}
+            onClick={() => setViewMode('replaced2026')}
+            active={viewMode === 'replaced2026'}
+            highlight="red"
+          />
+          <StatCard
             icon={Building2}
             title="Số lượng trạm"
             value={stats.totalStations}
@@ -135,7 +143,7 @@ export function PeriodicList({ customers }: { customers: Customer[] }) {
   );
 }
 
-function StatCard({ icon: Icon, title, value, onClick, active = false, highlight = false }: { icon: any, title: string, value: number, onClick: () => void, active?: boolean, highlight?: boolean }) {
+function StatCard({ icon: Icon, title, value, onClick, active = false, highlight }: { icon: any, title: string, value: number, onClick: () => void, active?: boolean, highlight?: 'emerald' | 'red' }) {
   return (
     <div 
       onClick={onClick}
@@ -143,18 +151,22 @@ function StatCard({ icon: Icon, title, value, onClick, active = false, highlight
         "rounded-xl border shadow-sm overflow-hidden flex items-center p-4 cursor-pointer transition-all",
         active 
           ? "border-indigo-500 ring-1 ring-indigo-500 bg-indigo-50/50" 
-          : highlight 
+          : highlight === 'emerald'
             ? "border-emerald-200 bg-emerald-50/30 hover:bg-emerald-50/60"
-            : "border-slate-200 hover:border-indigo-300 bg-white hover:bg-slate-50"
+            : highlight === 'red'
+              ? "border-red-200 bg-red-50/30 hover:bg-red-50/60"
+              : "border-slate-200 hover:border-indigo-300 bg-white hover:bg-slate-50"
       )}
     >
       <div className={twMerge(
         "w-10 h-10 rounded-lg flex items-center justify-center mr-3 shrink-0",
         active 
           ? "bg-indigo-100 text-indigo-700" 
-          : highlight
+          : highlight === 'emerald'
             ? "bg-emerald-100 text-emerald-600"
-            : "bg-slate-100 text-slate-500"
+            : highlight === 'red'
+              ? "bg-red-100 text-red-600"
+              : "bg-slate-100 text-slate-500"
       )}>
         <Icon className="w-5 h-5" />
       </div>
@@ -163,9 +175,11 @@ function StatCard({ icon: Icon, title, value, onClick, active = false, highlight
           "text-[9px] sm:text-[10px] font-bold uppercase tracking-widest truncate",
           active 
             ? "text-indigo-600" 
-            : highlight
+            : highlight === 'emerald'
               ? "text-emerald-700"
-              : "text-slate-400"
+              : highlight === 'red'
+                ? "text-red-700"
+                : "text-slate-400"
         )}>
           {title}
         </p>
@@ -173,9 +187,11 @@ function StatCard({ icon: Icon, title, value, onClick, active = false, highlight
           "text-lg sm:text-xl font-black mt-0.5",
           active 
             ? "text-indigo-900" 
-            : highlight
+            : highlight === 'emerald'
               ? "text-emerald-900"
-              : "text-slate-900"
+              : highlight === 'red'
+                ? "text-red-900"
+                : "text-slate-900"
         )}>
           {value}
         </h3>

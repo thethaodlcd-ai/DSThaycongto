@@ -33,13 +33,16 @@ export function useGoogleSheets(accessToken: string | null) {
 
         const metaData = await metaRes.json();
         const firstSheetTitle = metaData.sheets[0]?.properties.title;
-        const secondSheetTitle = metaData.sheets[1]?.properties.title;
+        let secondSheetTitle = metaData.sheets[1]?.properties.title;
         let tiSheetTitle = null;
         let sourcePointsSheetTitle = null;
         let tiDauNguonSheetTitle = null;
         let pricingChangeSheetTitle = null;
         for (const s of metaData.sheets) {
           const title = `${s.properties.title}`.toLowerCase();
+          if (title.includes('phải thay định kỳ') || title === 'danh sách phải thay định kỳ') {
+            secondSheetTitle = s.properties.title;
+          }
           if (title.includes('ti') && !title.includes('đầu nguồn')) {
             tiSheetTitle = s.properties.title;
           }
@@ -106,7 +109,9 @@ export function useGoogleSheets(accessToken: string | null) {
                   if (c.customerCode && secondSheetMap.has(c.customerCode)) {
                     status = 'existing';
                     const c2 = secondSheetMap.get(c.customerCode)!;
-                    isReplaced = String(c2.inspectionExpiry).trim() !== String(c.inspectionExpiry).trim();
+                    const c2Dev = String(c2.deviceNumber || '').trim();
+                    const cDev = String(c.deviceNumber || '').trim();
+                    isReplaced = c2Dev !== '' && cDev !== '' && c2Dev !== cDev;
 
                     // Compare fields
                     const fieldsToCompare: (keyof Customer)[] = ['deviceNumber', 'customerName', 'priceString'];
@@ -292,7 +297,7 @@ export function useGoogleSheets(accessToken: string | null) {
       } else {
         // Fallback: Try to fetch as Public CSV
         const url1 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20t%E1%BB%95ng`;
-        const url2 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20kh%C3%A1ch%20h%C3%A0ng%20%C4%91%E1%BA%BFn%2001/06/2026`;
+        const url2 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20ph%E1%BA%A3i%20thay%20%C4%91%E1%BB%8Bnh%20k%E1%BB%B3`;
         const url3 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=1131885151`;
         const url4 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=1880586484`;
         const url5 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=766458961`;
@@ -457,7 +462,9 @@ export function useGoogleSheets(accessToken: string | null) {
               if (c.customerCode && secondSheetMap.has(c.customerCode)) {
                 status = 'existing';
                 const c2 = secondSheetMap.get(c.customerCode)!;
-                isReplaced = String(c2.inspectionExpiry).trim() !== String(c.inspectionExpiry).trim();
+                const c2Dev = String(c2.deviceNumber || '').trim();
+                const cDev = String(c.deviceNumber || '').trim();
+                isReplaced = c2Dev !== '' && cDev !== '' && c2Dev !== cDev;
 
                 const fieldsToCompare: (keyof Customer)[] = ['deviceNumber', 'customerName', 'priceString'];
                 fieldsToCompare.forEach(key => {

@@ -334,9 +334,9 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
         <div className="flex-1 overflow-y-auto">
           {filteredCustomers.map(customer => {
             const isSelected = selectedCustomerCode === customer.customerCode;
-            const hasChanges = customer.changes && Object.keys(customer.changes).length > 0;
-            const shouldHighlight = mode === 'replaced2026' && hasChanges;
+            const isReplacedHighlight = mode === 'replaced2026' || customer.isReplaced;
             const isPricingChangedHighlight = customer.hasPricingChanged;
+            const isRedHighlight = isReplacedHighlight || isPricingChangedHighlight;
 
             return (
               <div 
@@ -348,8 +348,8 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
                 className={twMerge(
                   "p-4 border-b cursor-pointer transition-colors",
                   isSelected 
-                    ? (shouldHighlight ? "bg-amber-50 ring-1 ring-inset ring-amber-300 border-amber-200" : isPricingChangedHighlight ? "bg-red-50 ring-1 ring-inset ring-red-300 border-red-200" : "bg-white ring-1 ring-inset ring-indigo-200 border-slate-100") 
-                    : (shouldHighlight ? "bg-amber-50/50 hover:bg-amber-100/50 border-amber-100" : isPricingChangedHighlight ? "bg-red-50/50 hover:bg-red-100/50 border-red-100" : "bg-slate-50 hover:bg-slate-100/50 border-slate-100")
+                    ? (isRedHighlight ? "bg-red-50 ring-1 ring-inset ring-red-300 border-red-200" : "bg-white ring-1 ring-inset ring-indigo-200 border-slate-100") 
+                    : (isRedHighlight ? "bg-red-50/50 hover:bg-red-100/50 border-red-100" : "bg-slate-50 hover:bg-slate-100/50 border-slate-100")
                 )}
               >
                 <div className="flex justify-between items-start mb-1">
@@ -357,13 +357,13 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
                     <span className={twMerge(
                       "text-[10px] font-mono font-bold",
                       isSelected 
-                        ? (shouldHighlight ? "text-amber-600" : isPricingChangedHighlight ? "text-red-500" : "text-indigo-500") 
-                        : (shouldHighlight ? "text-amber-600" : isPricingChangedHighlight ? "text-red-500" : "text-slate-400")
+                        ? (isRedHighlight ? "text-red-500" : "text-indigo-500") 
+                        : (isRedHighlight ? "text-red-500" : "text-slate-400")
                     )}>
                       {customer.customerCode}
                     </span>
-                    {shouldHighlight && <span className="text-[8px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-600 font-bold uppercase truncate max-w-[80px]">Có Đổi</span>}
-                    {isPricingChangedHighlight && <span className="text-[8px] px-1.5 py-0.5 rounded bg-red-100 text-red-600 font-bold uppercase truncate max-w-[80px]">Đã Thay</span>}
+                    {customer.isReplaced && <span className="text-[8px] px-1.5 py-0.5 rounded bg-red-100 text-red-600 font-bold uppercase truncate max-w-[80px]">Có Đổi</span>}
+                    {customer.hasPricingChanged && !customer.isReplaced && <span className="text-[8px] px-1.5 py-0.5 rounded bg-red-100 text-red-600 font-bold uppercase truncate max-w-[80px]">Đã Thay</span>}
                   </div>
                   <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">ĐV: {customer.unitCode || '-'}</span>
                 </div>
