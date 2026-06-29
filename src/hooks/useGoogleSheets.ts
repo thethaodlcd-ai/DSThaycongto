@@ -34,6 +34,7 @@ export function useGoogleSheets(accessToken: string | null) {
         const metaData = await metaRes.json();
         const firstSheetTitle = metaData.sheets[0]?.properties.title;
         let secondSheetTitle = metaData.sheets[1]?.properties.title;
+        let periodicSheetTitle = null;
         let tiSheetTitle = null;
         let sourcePointsSheetTitle = null;
         let tiDauNguonSheetTitle = null;
@@ -41,7 +42,7 @@ export function useGoogleSheets(accessToken: string | null) {
         for (const s of metaData.sheets) {
           const title = `${s.properties.title}`.toLowerCase();
           if (title.includes('phải thay định kỳ') || title === 'danh sách phải thay định kỳ') {
-            secondSheetTitle = s.properties.title;
+            periodicSheetTitle = s.properties.title;
           }
           if (title.includes('ti') && !title.includes('đầu nguồn')) {
             tiSheetTitle = s.properties.title;
@@ -78,6 +79,27 @@ export function useGoogleSheets(accessToken: string | null) {
           parsed = rawData.values.map((row: any[]) => parseCustomerData(row));
         }
 
+        let periodicSheetMap = new Map<string, Customer>();
+        if (periodicSheetTitle) {
+          try {
+            const perRes = await fetch(
+              `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${encodeURIComponent(periodicSheetTitle)}!A2:AA`,
+              { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+            if (perRes.ok) {
+              const rawPer = await perRes.json();
+              if (rawPer.values && Array.isArray(rawPer.values)) {
+                const parsedPer = rawPer.values.map((r: any[]) => parseCustomerData(r));
+                parsedPer.forEach(cust => {
+                  if (cust.customerCode) periodicSheetMap.set(cust.customerCode, cust);
+                });
+              }
+            }
+          } catch (e) {
+            console.error("Failed to fetch periodic sheet", e);
+          }
+        }
+
         // Try load second sheet for comparison
         if (secondSheetTitle) {
           try {
@@ -106,12 +128,16 @@ export function useGoogleSheets(accessToken: string | null) {
                   let changes: Record<string, { old: string, new: string }> = {};
                   let status: 'new' | 'existing' = 'new';
 
+                  if (c.customerCode && periodicSheetMap.has(c.customerCode)) {
+                    const cPeriodic = periodicSheetMap.get(c.customerCode)!;
+                    const cPeriodicDev = String(cPeriodic.deviceNumber || '').trim();
+                    const cDev = String(c.deviceNumber || '').trim();
+                    isReplaced = cPeriodicDev !== '' && cDev !== '' && cPeriodicDev !== cDev;
+                  }
+
                   if (c.customerCode && secondSheetMap.has(c.customerCode)) {
                     status = 'existing';
                     const c2 = secondSheetMap.get(c.customerCode)!;
-                    const c2Dev = String(c2.deviceNumber || '').trim();
-                    const cDev = String(c.deviceNumber || '').trim();
-                    isReplaced = c2Dev !== '' && cDev !== '' && c2Dev !== cDev;
 
                     // Compare fields
                     const fieldsToCompare: (keyof Customer)[] = ['deviceNumber', 'customerName', 'priceString'];
@@ -297,20 +323,22 @@ export function useGoogleSheets(accessToken: string | null) {
       } else {
         // Fallback: Try to fetch as Public CSV
         const url1 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20t%E1%BB%95ng`;
-        const url2 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20ph%E1%BA%A3i%20thay%20%C4%91%E1%BB%8Bnh%20k%E1%BB%B3`;
+        const url2 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20kh%C3%A1ch%20h%C3%A0ng%20%C4%91%E1%BA%BFn%2001/06/2026`;
         const url3 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=1131885151`;
         const url4 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=1880586484`;
         const url5 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=766458961`;
         const url6 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20thay%20%C4%91%E1%BB%95i%20bi%E1%BB%83u%20gi%C3%A1`;
+        const url7 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20ph%E1%BA%A3i%20thay%20%C4%91%E1%BB%8Bnh%20k%E1%BB%B3`;
 
         try {
-          const [text1, text2, text3, text4, text5, text6] = await Promise.all([
+          const [text1, text2, text3, text4, text5, text6, text7] = await Promise.all([
             fetch(url1).then(r => r.text()),
             fetch(url2).then(r => r.text()),
             fetch(url3).then(r => r.text()).catch(() => ''),
             fetch(url4).then(r => r.text()).catch(() => ''),
             fetch(url5).then(r => r.text()).catch(() => ''),
-            fetch(url6).then(r => r.text()).catch(() => '')
+            fetch(url6).then(r => r.text()).catch(() => ''),
+            fetch(url7).then(r => r.text()).catch(() => '')
           ]);
 
           let parsedMain: Customer[] = [];
@@ -448,6 +476,26 @@ export function useGoogleSheets(accessToken: string | null) {
             });
           }
 
+          let periodicSheetMap = new Map<string, Customer>();
+          if (text7) {
+            Papa.parse(text7, {
+              header: false,
+              skipEmptyLines: true,
+              complete: (results) => {
+                const data = results.data as string[][];
+                if (data.length > 0) {
+                  const firstCell = String(data[0][0]).toLowerCase();
+                  const isHeader = firstCell.includes('mã đơn vị') || firstCell.includes('stt') || firstCell.includes('ma don') || firstCell === '"mã đơn vị"';
+                  const startIndex = isHeader ? 1 : 0;
+                  const parsed = data.slice(startIndex).map(row => parseCustomerData(row));
+                  parsed.forEach(c => {
+                    if (c.customerCode) periodicSheetMap.set(c.customerCode, c);
+                  });
+                }
+              }
+            });
+          }
+
           const firstSheetMap = new Map<string, Customer>();
           parsedMain.forEach(c => {
             if (c.customerCode) firstSheetMap.set(c.customerCode, c);
@@ -458,13 +506,17 @@ export function useGoogleSheets(accessToken: string | null) {
               let isReplaced = false;
               let changes: Record<string, { old: string, new: string }> = {};
               let status: 'new' | 'existing' = 'new';
+              
+              if (c.customerCode && periodicSheetMap.has(c.customerCode)) {
+                const cPeriodic = periodicSheetMap.get(c.customerCode)!;
+                const cPeriodicDev = String(cPeriodic.deviceNumber || '').trim();
+                const cDev = String(c.deviceNumber || '').trim();
+                isReplaced = cPeriodicDev !== '' && cDev !== '' && cPeriodicDev !== cDev;
+              }
 
               if (c.customerCode && secondSheetMap.has(c.customerCode)) {
                 status = 'existing';
                 const c2 = secondSheetMap.get(c.customerCode)!;
-                const c2Dev = String(c2.deviceNumber || '').trim();
-                const cDev = String(c.deviceNumber || '').trim();
-                isReplaced = c2Dev !== '' && cDev !== '' && c2Dev !== cDev;
 
                 const fieldsToCompare: (keyof Customer)[] = ['deviceNumber', 'customerName', 'priceString'];
                 fieldsToCompare.forEach(key => {
