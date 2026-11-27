@@ -22,6 +22,7 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
   const [selectedCustomerCode, setSelectedCustomerCode] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [pricingStatusFilter, setPricingStatusFilter] = useState<'all' | 'changed' | 'unchanged'>('all');
+  const [stationBookFilter, setStationBookFilter] = useState<string>('all');
   const [mobilePane, setMobilePane] = useState<'categories' | 'list' | 'detail'>('categories');
 
   const groupedCustomers = useMemo(() => {
@@ -230,9 +231,22 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
 
   useEffect(() => {
     setPricingStatusFilter('all');
+    setStationBookFilter('all');
   }, [mode, selectedBookCode]);
 
   const activeBookCustomers = selectedBookCode ? (groupedCustomers[selectedBookCode] || []) : [];
+
+  const stationBooks = useMemo(() => {
+    if (mode !== 'stations') return [];
+    const bookMap = new Map<string, Customer[]>();
+    activeBookCustomers.forEach(c => {
+      const bk = String(c.bookCode || '').trim() || 'Không có mã sổ';
+      const list = bookMap.get(bk) || [];
+      list.push(c);
+      bookMap.set(bk, list);
+    });
+    return Array.from(bookMap.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [activeBookCustomers, mode]);
 
   const pricingStatusCounts = useMemo(() => {
     const changed = activeBookCustomers.filter(c => c.hasPricingChanged).length;
@@ -242,6 +256,9 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
 
   const filteredCustomers = useMemo(() => {
     let list = activeBookCustomers;
+    if (mode === 'stations' && stationBookFilter !== 'all') {
+      list = list.filter(c => (String(c.bookCode || '').trim() || 'Không có mã sổ') === stationBookFilter);
+    }
     if (isPricingTab && mode !== 'changed' && mode !== 'unchanged') {
       if (pricingStatusFilter === 'changed') {
         list = list.filter(c => c.hasPricingChanged);
@@ -254,15 +271,14 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
     return list.filter(
       c => c.customerName.toLowerCase().includes(lowerQuery) || c.customerCode.toLowerCase().includes(lowerQuery)
     );
-  }, [activeBookCustomers, search, isPricingTab, mode, pricingStatusFilter]);
+  }, [activeBookCustomers, search, isPricingTab, mode, pricingStatusFilter, stationBookFilter]);
 
   const selectedCustomer = useMemo(() => {
     return activeBookCustomers.find(c => c.customerCode === selectedCustomerCode) || null;
   }, [activeBookCustomers, selectedCustomerCode]);
 
-  const exportToExcelFile = (customersList: Customer[], fileName: string) => {
-    if (!customersList || customersList.length === 0) return;
-    const exportData = customersList.map(c => {
+  const buildCustomerExcelRows = (customersList: Customer[]) => {
+    return customersList.map(c => {
       const baseRow: Record<string, string> = {
         "Mã đơn vị": c.unitCode,
         "Mã thiết bị": c.deviceCode,
@@ -313,6 +329,11 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
 
       return baseRow;
     });
+  };
+
+  const exportToExcelFile = (customersList: Customer[], fileName: string) => {
+    if (!customersList || customersList.length === 0) return;
+    const exportData = buildCustomerExcelRows(customersList);
 
     const worksheet = XLSX.utils.json_to_sheet(exportData);
     const workbook = XLSX.utils.book_new();
@@ -321,6 +342,39 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
     // Generate valid filename string
     const fileNameSafeLabel = String(fileName).replace(/[\/\\?%*:|"<>]/g, '-');
     XLSX.writeFile(workbook, `${fileNameSafeLabel}.xlsx`);
+  };
+
+  const exportStationByBooksExcel = () => {
+    if (!activeBookCustomers || activeBookCustomers.length === 0 || stationBooks.length === 0) return;
+    const workbook = XLSX.utils.book_new();
+    const firstCustomer = activeBookCustomers[0];
+    const stCode = String(firstCustomer?.stationCode || '').trim();
+    const stName = stCode ? stationNames?.[stCode] || '' : '';
+
+    const summaryRows = stationBooks.map(([bk, list], idx) => ({
+      'STT': idx + 1,
+      'Mã trạm': stCode || 'Không có mã trạm',
+      'Tên trạm': stName,
+      'Mã sổ ghi điện': bk,
+      'Số lượng KH': list.length,
+    }));
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(summaryRows), 'TongHop_TheoSo');
+
+    const usedNames = new Set<string>(['TongHop_TheoSo']);
+    stationBooks.forEach(([bk, list], idx) => {
+      const cleaned = bk.replace(/[:\\/?*\[\]]/g, '-').trim() || `So_${idx + 1}`;
+      let sheetName = cleaned.slice(0, 31);
+      let suffix = 1;
+      while (usedNames.has(sheetName)) {
+        const suffixStr = `_${suffix++}`;
+        sheetName = `${cleaned.slice(0, 31 - suffixStr.length)}${suffixStr}`;
+      }
+      usedNames.add(sheetName);
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(buildCustomerExcelRows(list)), sheetName);
+    });
+
+    const fileNameSafeLabel = String(selectedBookCode || 'Tram').replace(/[\/\\?%*:|"<>]/g, '-');
+    XLSX.writeFile(workbook, `DanhSach_${fileNameSafeLabel}_TheoTungSo.xlsx`);
   };
 
   const handleExportExcel = () => {
@@ -357,6 +411,19 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
       return;
     }
 
+    if (mode === 'stations') {
+      if (stationBookFilter !== 'all') {
+        const bookList = activeBookCustomers.filter(
+          c => (String(c.bookCode || '').trim() || 'Không có mã sổ') === stationBookFilter
+        );
+        const bookSafe = stationBookFilter.replace(/[\/\\?%*:|"<>]/g, '-');
+        exportToExcelFile(bookList, `DanhSach_${fileNameSafeLabel}_So_${bookSafe}`);
+      } else {
+        exportStationByBooksExcel();
+      }
+      return;
+    }
+
     exportToExcelFile(activeBookCustomers, `Danh_Sach_${fileNameSafeLabel}`);
   };
 
@@ -379,6 +446,10 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
             ) : mode === 'customersWithPE' ? (
               <span className="text-[11px] font-bold text-indigo-700">
                 Tổng PE: {(groupedCustomers['Tất cả KH có PE'] || []).length} KH
+              </span>
+            ) : mode === 'stations' ? (
+              <span className="text-[11px] font-bold text-slate-600">
+                {bookCodes.length} trạm • {(Object.values(groupedCustomers) as Customer[][]).reduce((sum, list) => sum + list.length, 0)} KH
               </span>
             ) : (
               <span className="text-[11px] font-bold text-slate-600">
@@ -403,6 +474,9 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
             const groupList = groupedCustomers[code] || [];
             const groupChanged = isPricingTab ? groupList.filter(c => c.hasPricingChanged).length : 0;
             const groupUnchanged = isPricingTab ? groupList.length - groupChanged : 0;
+            const stationBookCount = mode === 'stations'
+              ? new Set(groupList.map(c => String(c.bookCode || '').trim() || 'Không có mã sổ')).size
+              : 0;
 
             return (
               <div
@@ -420,7 +494,7 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
                      : "hover:bg-slate-50 text-slate-600"
                 )}
               >
-                <span className={selectedBookCode === code ? "font-bold text-indigo-700" : "font-medium text-sm"}>
+                <span className={selectedBookCode === code ? "font-bold text-indigo-700 text-sm" : "font-medium text-sm"}>
                   {code}
                 </span>
                 <div className="flex flex-col items-end shrink-0 ml-2">
@@ -430,6 +504,11 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
                   )}>
                     {groupList.length} KH
                   </span>
+                  {mode === 'stations' && (
+                    <span className={twMerge("text-[9px] font-bold mt-1", selectedBookCode === code ? "text-indigo-600" : "text-slate-500")}>
+                      {stationBookCount} sổ
+                    </span>
+                  )}
                   {isPricingTab && mode !== 'changed' && mode !== 'unchanged' && (
                     <span className="text-[9px] font-semibold mt-1 text-slate-500">
                       <span className="text-emerald-700">Đã: {groupChanged}</span>
@@ -473,7 +552,13 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
             <button 
               onClick={handleExportExcel} 
               className="p-1.5 text-indigo-600 hover:bg-indigo-50 border border-transparent hover:border-indigo-100 rounded-lg flex items-center justify-center shrink-0 transition-colors"
-              title={isPricingTab && mode !== 'changed' && mode !== 'unchanged' ? 'Xuất 02 file Excel (Đã thay & Chưa thay)' : 'Xuất danh sách ra file Excel'}
+              title={
+                isPricingTab && mode !== 'changed' && mode !== 'unchanged'
+                  ? 'Xuất 02 file Excel (Đã thay & Chưa thay)'
+                  : mode === 'stations'
+                    ? (stationBookFilter === 'all' ? 'Xuất Excel theo từng sổ của trạm' : `Xuất Excel sổ ${stationBookFilter}`)
+                    : 'Xuất danh sách ra file Excel'
+              }
             >
               <Download className="w-4 h-4" />
             </button>
@@ -486,6 +571,68 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
             className="text-xs border border-slate-200 rounded-md px-2 py-2 sm:py-1.5 w-full sm:w-40 outline-none focus:ring-1 focus:ring-indigo-500 bg-slate-50 transition-shadow" 
           />
         </div>
+        {mode === 'stations' && selectedBookCode && (
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-700">
+                Số lượng sổ: <span className="text-indigo-700">{stationBooks.length} sổ</span> • {activeBookCustomers.length} KH
+              </span>
+              <button
+                type="button"
+                onClick={exportStationByBooksExcel}
+                disabled={stationBooks.length === 0}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition-colors disabled:opacity-40 shrink-0"
+                title="Xuất 1 file Excel gồm các sheet riêng cho từng sổ của trạm"
+              >
+                <Download className="w-3 h-3" />
+                Xuất Excel từng sổ
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setStationBookFilter('all')}
+                className={twMerge(
+                  "px-2 py-1 rounded-md text-[10px] font-bold border transition-colors",
+                  stationBookFilter === 'all'
+                    ? "bg-indigo-600 text-white border-indigo-600"
+                    : "bg-white text-slate-600 border-slate-200 hover:border-indigo-300"
+                )}
+              >
+                Tất cả ({activeBookCustomers.length})
+              </button>
+              {stationBooks.map(([bk, list]) => (
+                <div key={bk} className="inline-flex items-center rounded-md border border-slate-200 bg-white overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setStationBookFilter(bk)}
+                    className={twMerge(
+                      "px-2 py-1 text-[10px] font-bold transition-colors",
+                      stationBookFilter === bk
+                        ? "bg-indigo-600 text-white"
+                        : "text-slate-700 hover:bg-indigo-50"
+                    )}
+                    title={`Lọc danh sách theo sổ ${bk}`}
+                  >
+                    {bk} ({list.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const stSafe = String(selectedBookCode || 'Tram').replace(/[\/\\?%*:|"<>]/g, '-');
+                      const bkSafe = bk.replace(/[\/\\?%*:|"<>]/g, '-');
+                      exportToExcelFile(list, `DanhSach_${stSafe}_So_${bkSafe}`);
+                    }}
+                    className="px-1.5 py-1 text-emerald-700 hover:bg-emerald-50 border-l border-slate-200 transition-colors"
+                    title={`Tải file Excel riêng cho sổ ${bk}`}
+                  >
+                    <Download className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {isPricingTab && mode !== 'changed' && mode !== 'unchanged' && (
           <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 space-y-2 shrink-0">
             <div className="grid grid-cols-3 gap-1 bg-slate-200/70 p-0.5 rounded-lg text-[11px] font-bold">
