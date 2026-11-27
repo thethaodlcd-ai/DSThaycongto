@@ -1,8 +1,79 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Global default deny catch-all
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    function isValidCustomerId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-.]+$')
+        && !id.matches('^__.*__$');
+    }
+
+    function isValidImageId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFieldData(data) {
+      return data.keys().hasOnly([
+          'meterNumber',
+          'coordinates',
+          'constructionStatus',
+          'meterReplacementDate',
+          'images'
+        ])
+        && (!('meterNumber' in data) || (data.meterNumber is string && data.meterNumber.size() <= 100))
+        && (!('coordinates' in data) || (data.coordinates is string && data.coordinates.size() <= 100))
+        && (!('constructionStatus' in data) || data.constructionStatus == null || data.constructionStatus in ['', 'Chờ thay', 'Đã thay', 'Tạm hoãn'])
+        && (!('meterReplacementDate' in data) || data.meterReplacementDate == null || (data.meterReplacementDate is string && data.meterReplacementDate.size() <= 30))
+        && (!('images' in data) || (data.images is list && data.images.size() <= 50));
+    }
+
+    function isValidFieldImage(data, imageId) {
+      return data.keys().hasAll(['id', 'url', 'timestamp', 'type'])
+        && data.keys().hasOnly(['id', 'url', 'timestamp', 'type', 'lat', 'lng'])
+        && data.id is string
+        && data.id == imageId
+        && data.id.size() >= 1
+        && data.id.size() <= 128
+        && data.url is string
+        && data.url.size() >= 10
+        && data.url.size() <= 950000
+        && (data.url.matches('^data:image/(jpeg|jpg|png|webp);base64,.*') || data.url.matches('^https://.*'))
+        && data.timestamp is number
+        && data.timestamp > 0
+        && data.type in ['general', 'meter']
+        && (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180));
+    }
+
+    // Connection health-check document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Customer field survey document
+    match /field_data/{customerId} {
+      allow get: if isValidCustomerId(customerId);
+      allow create, update: if isValidCustomerId(customerId) && isValidFieldData(request.resource.data);
+      allow delete: if isValidCustomerId(customerId);
+
+      // Captured field photos subcollection
+      match /images/{imageId} {
+        allow get: if isValidCustomerId(customerId) && isValidImageId(imageId);
+        allow list: if isValidCustomerId(customerId);
+        allow create, update: if isValidCustomerId(customerId)
+          && isValidImageId(imageId)
+          && isValidFieldImage(request.resource.data, imageId);
+        allow delete: if isValidCustomerId(customerId) && isValidImageId(imageId);
+      }
     }
   }
 }

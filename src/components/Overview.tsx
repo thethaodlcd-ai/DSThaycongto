@@ -1,14 +1,42 @@
-import { useMemo } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Customer } from '../types/customer';
-import { Users, Book, Building2, AlertTriangle, Zap, Activity, Box, GitCompare, FileText, Settings2, CalendarClock, FileEdit, Trash2, PlusCircle, Shapes } from 'lucide-react';
+import { Users, Book, Building2, AlertTriangle, Zap, Activity, Box, GitCompare, FileText, Settings2, CalendarClock, FileEdit, Trash2, PlusCircle, Shapes, FileCheck2, Upload, Download, RotateCcw } from 'lucide-react';
 import { isExpiringSoonOrOverdue, isTargetYear } from '../utils/dateHelpers';
+import { exportContractSigningToExcel, isPB1508Customer } from '../utils/contractSigningUtils';
+import { isShbtCustomer } from '../utils/customerClassification';
 
 interface OverviewProps {
   customers: Customer[];
-  onNavigate: (mode: 'all' | 'books' | 'stations' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'periodic2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE') => void;
+  onNavigate: (
+    mode: 'all' | 'books' | 'stations' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'periodic2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'contractSigning',
+    initialCategory?: string
+  ) => void;
+  onImportContractFile?: (file: File) => Promise<void>;
+  onResetContractFile?: () => void;
+  contractFileName?: string | null;
 }
 
-export function Overview({ customers, onNavigate }: OverviewProps) {
+export function Overview({ customers, onNavigate, onImportContractFile, onResetContractFile, contractFileName }: OverviewProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportContractFile) return;
+
+    setImportError(null);
+    setIsImporting(true);
+    try {
+      await onImportContractFile(file);
+    } catch (err: any) {
+      setImportError(err?.message || 'Không thể đọc file Excel hợp đồng.');
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
   const stats = useMemo(() => {
     const currentCustomers = customers.filter(c => c.status !== 'removed');
     
@@ -78,6 +106,20 @@ export function Overview({ customers, onNavigate }: OverviewProps) {
 
     const peCount = currentCustomers.filter(c => c.customerCode?.includes('PE')).length;
 
+    // Ký hợp đồng lại (chỉ lấy khách hàng có mã PB1508)
+    const pb1508Customers = currentCustomers.filter(isPB1508Customer);
+    const pb1508SignedList = pb1508Customers.filter(c => c.contractSigning?.isSigned);
+    const pb1508UnsignedList = pb1508Customers.filter(c => !c.contractSigning?.isSigned);
+    const pb1508UnsignedShbtList = pb1508UnsignedList.filter(isShbtCustomer);
+    const pb1508UnsignedNonShbtList = pb1508UnsignedList.filter(c => !isShbtCustomer(c));
+
+    const pb1508ReasonMap = new Map<string, number>();
+    pb1508SignedList.forEach(c => {
+      const reason = c.contractSigning?.maLdo || 'Khác';
+      pb1508ReasonMap.set(reason, (pb1508ReasonMap.get(reason) || 0) + 1);
+    });
+    const pb1508ReasonCounts = Array.from(pb1508ReasonMap.entries()).sort((a, b) => b[1] - a[1]);
+
     return {
       totalCustomers: currentCustomers.length,
       totalBooks: uniqueBooks.size,
@@ -105,6 +147,13 @@ export function Overview({ customers, onNavigate }: OverviewProps) {
       phase3Direct,
       phase3Indirect,
       peCount,
+      pb1508Customers,
+      pb1508Total: pb1508Customers.length,
+      pb1508Signed: pb1508SignedList.length,
+      pb1508Unsigned: pb1508UnsignedList.length,
+      pb1508UnsignedShbt: pb1508UnsignedShbtList.length,
+      pb1508UnsignedNonShbt: pb1508UnsignedNonShbtList.length,
+      pb1508ReasonCounts,
     };
   }, [customers]);
 
@@ -240,7 +289,206 @@ export function Overview({ customers, onNavigate }: OverviewProps) {
             value={stats.phase3Indirect}
             onClick={() => onNavigate('phase3Indirect')}
           />
+          <StatCard
+            icon={FileCheck2}
+            title="KÝ HỢP ĐỒNG (PB1508)"
+            value={stats.pb1508Signed}
+            subtitle={`Đã ký: ${stats.pb1508Signed}/${stats.pb1508Total} • Chưa ký: ${stats.pb1508Unsigned}`}
+            onClick={() => onNavigate('contractSigning')}
+          />
         </div>
+
+        {/* Mục KÝ HỢP ĐỒNG (PB1508) */}
+        <section className="bg-white rounded-2xl border border-emerald-200 shadow-sm p-6 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                <FileCheck2 className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-lg font-black text-slate-900">KÝ HỢP ĐỒNG (Chỉ lấy mã PB1508)</h3>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    {contractFileName ? `File: ${contractFileName}` : 'Google Sheet: Danh sách đã ký Hợp đồng lại'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-1 font-medium">
+                  Đối chiếu danh sách đã ký Hợp đồng lại với Danh sách tổng (lọc chính xác khách hàng có mã PB1508).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              {onImportContractFile && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isImporting}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {isImporting ? 'Đang nạp...' : 'Nạp File Excel'}
+                </button>
+              )}
+              {contractFileName && onResetContractFile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportError(null);
+                    onResetContractFile();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Mặc định
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => exportContractSigningToExcel(stats.pb1508Customers)}
+                disabled={stats.pb1508Total === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Xuất Excel PB1508
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('contractSigning')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors"
+              >
+                Xem chi tiết
+              </button>
+            </div>
+          </div>
+
+          {importError && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+              {importError}
+            </div>
+          )}
+
+          {/* Progress Bar */}
+          <div>
+            <div className="flex justify-between items-center text-xs font-bold mb-1.5">
+              <span className="text-slate-600">Tiến độ ký Hợp đồng lại (PB1508)</span>
+              <span className="text-emerald-700">
+                {stats.pb1508Total > 0 ? ((stats.pb1508Signed / stats.pb1508Total) * 100).toFixed(1) : '0.0'}% ({stats.pb1508Signed}/{stats.pb1508Total} KH)
+              </span>
+            </div>
+            <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 rounded-full transition-all duration-500"
+                style={{
+                  width: `${stats.pb1508Total > 0 ? Math.min(100, (stats.pb1508Signed / stats.pb1508Total) * 100) : 0}%`,
+                }}
+              />
+            </div>
+          </div>
+
+          {/* 3 Main Summary Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <button
+              type="button"
+              onClick={() => onNavigate('contractSigning', 'Đã ký HĐ lại')}
+              className="text-left p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 hover:border-emerald-400 hover:shadow-sm transition-all"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Đã ký Hợp đồng lại</p>
+              <p className="text-2xl font-black text-emerald-900 mt-1">{stats.pb1508Signed}</p>
+              <p className="text-xs text-emerald-700 font-medium mt-1">
+                Chiếm {stats.pb1508Total > 0 ? ((stats.pb1508Signed / stats.pb1508Total) * 100).toFixed(1) : '0.0'}% tổng KH PB1508
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('contractSigning', 'Chưa ký HĐ lại')}
+              className="text-left p-4 rounded-xl bg-amber-50/70 border border-amber-200 hover:border-amber-400 hover:shadow-sm transition-all"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-amber-700">Chưa ký Hợp đồng lại</p>
+              <p className="text-2xl font-black text-amber-900 mt-1">{stats.pb1508Unsigned}</p>
+              <p className="text-xs text-amber-800 font-semibold mt-1">
+                SHBT: {stats.pb1508UnsignedShbt} | Ngoài SH: {stats.pb1508UnsignedNonShbt}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('contractSigning', 'Tất cả KH PB1508')}
+              className="text-left p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-indigo-300 hover:shadow-sm transition-all"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Tổng KH mã PB1508</p>
+              <p className="text-2xl font-black text-slate-900 mt-1">{stats.pb1508Total}</p>
+              <p className="text-xs text-slate-500 font-medium mt-1">
+                Thuộc Danh sách tổng đang quản lý
+              </p>
+            </button>
+          </div>
+
+          {/* Chi tiết nhóm chưa ký Hợp đồng lại (SHBT vs Ngoài sinh hoạt) */}
+          <div className="pt-2 border-t border-slate-100">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+              Chi tiết nhóm chưa ký Hợp đồng lại (PB1508)
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => onNavigate('contractSigning', 'Chưa ký - Sinh hoạt (SHBT)')}
+                className="text-left p-4 rounded-xl bg-sky-50/70 border border-sky-200 hover:border-sky-400 hover:shadow-sm transition-all flex items-center justify-between"
+              >
+                <div>
+                  <p className="text-xs font-bold text-sky-800 uppercase">Khách hàng Sinh hoạt (SHBT)</p>
+                  <p className="text-xs text-sky-700 mt-1 font-medium">
+                    Chiếm {stats.pb1508Unsigned > 0 ? ((stats.pb1508UnsignedShbt / stats.pb1508Unsigned) * 100).toFixed(1) : '0.0'}% nhóm chưa ký
+                  </p>
+                </div>
+                <span className="text-2xl font-black text-sky-900 ml-3">{stats.pb1508UnsignedShbt}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('contractSigning', 'Chưa ký - Ngoài sinh hoạt')}
+                className="text-left p-4 rounded-xl bg-violet-50/70 border border-violet-200 hover:border-violet-400 hover:shadow-sm transition-all flex items-center justify-between"
+              >
+                <div>
+                  <p className="text-xs font-bold text-violet-800 uppercase">Khách hàng ngoài sinh hoạt</p>
+                  <p className="text-xs text-violet-700 mt-1 font-medium">
+                    Chiếm {stats.pb1508Unsigned > 0 ? ((stats.pb1508UnsignedNonShbt / stats.pb1508Unsigned) * 100).toFixed(1) : '0.0'}% nhóm chưa ký
+                  </p>
+                </div>
+                <span className="text-2xl font-black text-violet-900 ml-3">{stats.pb1508UnsignedNonShbt}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Chi tiết nhóm đã ký theo lý do (MA_LDO) */}
+          {stats.pb1508ReasonCounts.length > 0 && (
+            <div className="pt-2 border-t border-slate-100">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                Chi tiết nhóm đã ký theo lý do (MA_LDO)
+              </h4>
+              <div className="flex flex-wrap gap-2">
+                {stats.pb1508ReasonCounts.map(([reason, count]) => (
+                  <button
+                    key={reason}
+                    type="button"
+                    onClick={() => onNavigate('contractSigning', `Lý do: ${reason}`)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-xs font-bold text-slate-700 hover:text-emerald-800 transition-colors"
+                  >
+                    {reason}: <span className="text-emerald-700">{count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

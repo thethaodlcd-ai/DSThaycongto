@@ -4,30 +4,36 @@ import { Customer } from '../types/customer';
 import { ChevronRight, FileSpreadsheet, MapPin, Phone, Zap, MonitorSmartphone, Share, User, Hash, Download } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { isExpiringSoonOrOverdue, isTargetYear } from '../utils/dateHelpers';
+import { exportContractSigningToExcel, isPB1508Customer } from '../utils/contractSigningUtils';
+import { classifyCustomerType, isShbtCustomer } from '../utils/customerClassification';
 
 import { FieldWorkSection } from './FieldWorkSection';
 
 interface DetailsProps {
   customers: Customer[];
-  mode: 'books' | 'stations' | 'all' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'excludeSpecificPrices' | 'periodic2026' | 'replaced2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'changed';
+  mode: 'books' | 'stations' | 'all' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'excludeSpecificPrices' | 'periodic2026' | 'replaced2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'changed' | 'unchanged' | 'contractSigning';
   isPricingTab?: boolean;
+  initialCategory?: string | null;
 }
 
-export function Details({ customers, mode, isPricingTab }: DetailsProps) {
+export function Details({ customers, mode, isPricingTab, initialCategory }: DetailsProps) {
   const [selectedBookCode, setSelectedBookCode] = useState<string | null>(null);
   const [selectedCustomerCode, setSelectedCustomerCode] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [pricingStatusFilter, setPricingStatusFilter] = useState<'all' | 'changed' | 'unchanged'>('all');
   const [mobilePane, setMobilePane] = useState<'categories' | 'list' | 'detail'>('categories');
 
   const groupedCustomers = useMemo(() => {
     const groups: Record<string, Customer[]> = {};
+    const currentCustomers = customers.filter(c => c.status !== 'removed');
+
     if (mode === 'all') {
-      groups['Tất cả khách hàng'] = customers;
+      groups['Tất cả khách hàng'] = currentCustomers;
     } else if (mode === 'changedCustomers') {
-      groups['Khách hàng có thay đổi'] = customers.filter(c => c.changes && Object.keys(c.changes).length > 0);
+      groups['Khách hàng có thay đổi'] = currentCustomers.filter(c => c.changes && Object.keys(c.changes).length > 0);
     } else if (mode === 'customersWithPE') {
-      groups['Khách hàng có PE'] = customers
-        .filter(c => c.status !== 'removed' && c.customerCode && c.customerCode.includes('PE'))
+      groups['Khách hàng có PE'] = currentCustomers
+        .filter(c => c.customerCode && c.customerCode.includes('PE'))
         .sort((a, b) => {
           // Extract numbers from PE string, e.g. "PE123" -> 123
           const numA = parseInt((a.customerCode || '').replace(/\D/g, ''), 10) || 0;
@@ -35,21 +41,20 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
           return numA - numB;
         });
     } else if (mode === 'overdue') {
-      groups['QUÁ HẠN KIỂN ĐINH (%)'] = customers.filter(c => isExpiringSoonOrOverdue(c.inspectionExpiry));
+      groups['QUÁ HẠN KIỂN ĐINH (%)'] = currentCustomers.filter(c => isExpiringSoonOrOverdue(c.inspectionExpiry));
     } else if (mode === 'periodic2026') {
-      groups['Thay định kỳ 2026'] = customers.filter(c => isTargetYear(c.inspectionExpiry, 2026));
+      groups['Thay định kỳ 2026'] = currentCustomers.filter(c => isTargetYear(c.inspectionExpiry, 2026));
     } else if (mode === 'replaced2026') {
-      groups['Đã thay'] = customers.filter(c => c.isReplaced);
+      groups['Đã thay'] = currentCustomers.filter(c => c.isReplaced);
     } else if (mode === 'removedCustomers') {
       const removed = customers.filter(c => c.status === 'removed');
       groups['Khách hàng 1 Pha'] = removed.filter(c => String(c.phases).includes('1'));
       groups['Khách hàng 3 Pha'] = removed.filter(c => String(c.phases).includes('3'));
     } else if (mode === 'newCustomers') {
-      const news = customers.filter(c => c.status === 'new');
+      const news = currentCustomers.filter(c => c.status === 'new');
       groups['Khách hàng 1 Pha'] = news.filter(c => String(c.phases).includes('1'));
       groups['Khách hàng 3 Pha'] = news.filter(c => String(c.phases).includes('3'));
     } else if (mode === 'customerTypes') {
-      const current = customers.filter(c => c.status !== 'removed');
       groups['Sinh hoạt (SHBT)'] = [];
       groups['Bệnh viện - Trường học (CQBV)'] = [];
       groups['Cơ quan hành chính (CQHC)'] = [];
@@ -58,7 +63,7 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
       groups['Nhiều loại giá (Hỗn hợp)'] = [];
       groups['Khác'] = [];
 
-      current.forEach(c => {
+      currentCustomers.forEach(c => {
         const p = c.priceString || '';
         const hasSHBT = p.includes('SHBT');
         const hasCQBV = p.includes('CQBV');
@@ -86,49 +91,76 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
         if (groups[k].length === 0) delete groups[k];
       });
     } else if (mode === 'phase1') {
-      groups['Khách hàng 1 Pha'] = customers.filter(c => String(c.phases).includes('1'));
+      groups['Khách hàng 1 Pha'] = currentCustomers.filter(c => String(c.phases).includes('1'));
     } else if (mode === 'phase3') {
-      groups['Khách hàng 3 Pha'] = customers.filter(c => String(c.phases).includes('3'));
+      groups['Khách hàng 3 Pha'] = currentCustomers.filter(c => String(c.phases).includes('3'));
     } else if (mode === 'types') {
-      for (const customer of customers) {
+      for (const customer of currentCustomers) {
         const key = customer.typeCode || 'Không có mã chủng loại';
         if (!groups[key]) groups[key] = [];
         groups[key].push(customer);
       }
     } else if (mode === 'tiRatios') {
-      for (const customer of customers) {
+      for (const customer of currentCustomers) {
         const key = customer.tiRatio || 'Không có tỷ số TI';
         if (!groups[key]) groups[key] = [];
         groups[key].push(customer);
       }
     } else if (mode === 'notesAndSolar') {
-      groups['Khách hàng NLMT'] = customers.filter(c => c.notes?.trim() || c.solarPower?.trim());
+      groups['Khách hàng NLMT'] = currentCustomers.filter(c => c.notes?.trim() || c.solarPower?.trim());
     } else if (mode === 'phase1Direct') {
-      groups['1 Pha Trực Tiếp'] = customers.filter(c => String(c.phases).includes('1') && String(c.directIndirectType).toLowerCase().includes('trực tiếp'));
+      groups['1 Pha Trực Tiếp'] = currentCustomers.filter(c => String(c.phases).includes('1') && String(c.directIndirectType).toLowerCase().includes('trực tiếp'));
     } else if (mode === 'phase1Indirect') {
-      groups['1 Pha Gián Tiếp'] = customers.filter(c => String(c.phases).includes('1') && String(c.directIndirectType).toLowerCase().includes('gián tiếp'));
+      groups['1 Pha Gián Tiếp'] = currentCustomers.filter(c => String(c.phases).includes('1') && String(c.directIndirectType).toLowerCase().includes('gián tiếp'));
     } else if (mode === 'phase3Direct') {
-      groups['3 Pha Trực Tiếp'] = customers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('trực tiếp'));
+      groups['3 Pha Trực Tiếp'] = currentCustomers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('trực tiếp'));
     } else if (mode === 'phase3Indirect') {
-      groups['3 Pha Gián Tiếp'] = customers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('gián tiếp'));
+      groups['3 Pha Gián Tiếp'] = currentCustomers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('gián tiếp'));
     } else if (mode === 'changed') {
-      groups['Khách Hàng Đã Thay'] = customers.filter(c => c.hasPricingChanged);
+      groups['Khách Hàng Đã Thay'] = currentCustomers.filter(c => c.hasPricingChanged);
+    } else if (mode === 'unchanged') {
+      groups['Khách Hàng Chưa Thay'] = currentCustomers.filter(c => !c.hasPricingChanged);
     } else if (mode === 'excludeSpecificPrices') {
-      groups['KH Không Thuộc Nhóm Đổi Giá'] = customers.filter(c => {
+      groups['KH Không Thuộc Nhóm Đổi Giá'] = currentCustomers.filter(c => {
         const p = String(c.priceString).replace(/\s+/g, '').toUpperCase();
         return p !== "BT:100%*KDDV-A;CD:100%*KDDV-A;TD:100%*KDDV-A" && 
                p !== "BT:100%*SXBT-A;CD:100%*SXBT-A;TD:100%*SXBT-A" && 
                p !== "BT:100%*3007-KDDV-A;CD:100%*5174-KDDV-A;TD:100%*1830-KDDV-A" &&
                p !== "BT:100%*1896-SXBT-A;CD:100%*3474-SXBT-A;TD:100%*1241-SXBT-A";
       });
+    } else if (mode === 'contractSigning') {
+      const pb1508 = currentCustomers.filter(isPB1508Customer);
+      const signed = pb1508.filter(c => c.contractSigning?.isSigned);
+      const unsigned = pb1508.filter(c => !c.contractSigning?.isSigned);
+
+      groups['Đã ký HĐ lại'] = signed;
+      groups['Chưa ký HĐ lại'] = unsigned;
+      groups['Chưa ký - Sinh hoạt (SHBT)'] = unsigned.filter(isShbtCustomer);
+      groups['Chưa ký - Ngoài sinh hoạt'] = unsigned.filter(c => !isShbtCustomer(c));
+
+      const reasonMap = new Map<string, Customer[]>();
+      signed.forEach(c => {
+        const reason = c.contractSigning?.maLdo || 'Khác';
+        const list = reasonMap.get(reason) || [];
+        list.push(c);
+        reasonMap.set(reason, list);
+      });
+
+      Array.from(reasonMap.entries())
+        .sort((a, b) => b[1].length - a[1].length)
+        .forEach(([reason, list]) => {
+          groups[`Lý do: ${reason}`] = list;
+        });
+
+      groups['Tất cả KH PB1508'] = pb1508;
     } else if (mode === 'stations') {
-      for (const customer of customers) {
+      for (const customer of currentCustomers) {
         const key = customer.stationCode || 'Không có mã trạm';
         if (!groups[key]) groups[key] = [];
         groups[key].push(customer);
       }
     } else {
-      for (const customer of customers) {
+      for (const customer of currentCustomers) {
         const key = customer.bookCode || 'Không có mã sổ';
         if (!groups[key]) groups[key] = [];
         groups[key].push(customer);
@@ -137,7 +169,20 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
     return groups;
   }, [customers, mode]);
 
-  const bookCodes = Object.keys(groupedCustomers).sort();
+  const bookCodes = useMemo(
+    () => (mode === 'contractSigning' ? Object.keys(groupedCustomers) : Object.keys(groupedCustomers).sort()),
+    [groupedCustomers, mode]
+  );
+
+  // Sync initialCategory when navigated from Overview
+  useEffect(() => {
+    if (initialCategory && bookCodes.includes(initialCategory)) {
+      setSelectedBookCode(initialCategory);
+      setSelectedCustomerCode(groupedCustomers[initialCategory]?.[0]?.customerCode || null);
+      setSearch('');
+      setMobilePane('list');
+    }
+  }, [initialCategory, mode, bookCodes, groupedCustomers]);
 
   // Reset selectedbookCode if it's no longer valid 
   useEffect(() => {
@@ -163,15 +208,33 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
     }
   }, [selectedBookCode, groupedCustomers, selectedCustomerCode]);
 
+  useEffect(() => {
+    setPricingStatusFilter('all');
+  }, [mode, selectedBookCode]);
+
   const activeBookCustomers = selectedBookCode ? (groupedCustomers[selectedBookCode] || []) : [];
-  
+
+  const pricingStatusCounts = useMemo(() => {
+    const changed = activeBookCustomers.filter(c => c.hasPricingChanged).length;
+    const unchanged = activeBookCustomers.length - changed;
+    return { changed, unchanged };
+  }, [activeBookCustomers]);
+
   const filteredCustomers = useMemo(() => {
-    if (!search.trim()) return activeBookCustomers;
+    let list = activeBookCustomers;
+    if (isPricingTab && mode !== 'changed' && mode !== 'unchanged') {
+      if (pricingStatusFilter === 'changed') {
+        list = list.filter(c => c.hasPricingChanged);
+      } else if (pricingStatusFilter === 'unchanged') {
+        list = list.filter(c => !c.hasPricingChanged);
+      }
+    }
+    if (!search.trim()) return list;
     const lowerQuery = search.toLowerCase();
-    return activeBookCustomers.filter(
+    return list.filter(
       c => c.customerName.toLowerCase().includes(lowerQuery) || c.customerCode.toLowerCase().includes(lowerQuery)
     );
-  }, [activeBookCustomers, search]);
+  }, [activeBookCustomers, search, isPricingTab, mode, pricingStatusFilter]);
 
   const selectedCustomer = useMemo(() => {
     return activeBookCustomers.find(c => c.customerCode === selectedCustomerCode) || null;
@@ -179,35 +242,52 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
 
   const exportToExcelFile = (customersList: Customer[], fileName: string) => {
     if (!customersList || customersList.length === 0) return;
-    const exportData = customersList.map(c => ({
-      "Mã đơn vị": c.unitCode,
-      "Mã thiết bị": c.deviceCode,
-      "số thiết bị": c.deviceNumber,
-      "Mã chủng loại": c.typeCode,
-      "Dòng điện": c.current,
-      "điện áp": c.voltage,
-      "số pha": c.phases,
-      "Ngày kiểm định": c.inspectionDate,
-      "Hạn kiểm định": c.inspectionExpiry,
-      "Mã điển đo": c.measurementPointCode,
-      "Mã khách hàng": c.customerCode,
-      "Hệ số nhân": c.multiplier,
-      "Ngày treo tháo": c.installRemoveDate,
-      "Mã khu vực": c.areaCode,
-      "Số khu vực": c.areaNumber,
-      "Tên khách hàng": c.customerName,
-      "Địa chỉ sử dụng điện": c.electricityUsageAddress,
-      "Địa chỉ sử khách hàng": c.customerAddress,
-      "Số trụ": c.poleNumber,
-      "Mã sổ ghi điện": c.bookCode,
-      "Mã trạm": c.stationCode,
-      "Số điiện thoại": c.phoneNumber,
-      "Chuỗi giá": c.priceString,
-      "Loại trực tiếp, gián giếp": c.directIndirectType,
-      "Tỷ số TI đấu": c.tiRatio,
-      "Ghi chú": c.notes,
-      "Công suất lắp NLMT (kWp)": c.solarPower,
-    }));
+    const exportData = customersList.map(c => {
+      const baseRow: Record<string, string> = {
+        "Mã đơn vị": c.unitCode,
+        "Mã thiết bị": c.deviceCode,
+        "số thiết bị": c.deviceNumber,
+        "Mã chủng loại": c.typeCode,
+        "Dòng điện": c.current,
+        "điện áp": c.voltage,
+        "số pha": c.phases,
+        "Ngày kiểm định": c.inspectionDate,
+        "Hạn kiểm định": c.inspectionExpiry,
+        "Mã điển đo": c.measurementPointCode,
+        "Mã khách hàng": c.customerCode,
+        "Hệ số nhân": c.multiplier,
+        "Ngày treo tháo": c.installRemoveDate,
+        "Mã khu vực": c.areaCode,
+        "Số khu vực": c.areaNumber,
+        "Tên khách hàng": c.customerName,
+        "Địa chỉ sử dụng điện": c.electricityUsageAddress,
+        "Địa chỉ sử khách hàng": c.customerAddress,
+        "Số trụ": c.poleNumber,
+        "Mã sổ ghi điện": c.bookCode,
+        "Mã trạm": c.stationCode,
+        "Số điiện thoại": c.phoneNumber,
+        "Chuỗi giá": c.priceString,
+        "Loại trực tiếp, gián giếp": c.directIndirectType,
+        "Tỷ số TI đấu": c.tiRatio,
+        "Ghi chú": c.notes,
+        "Công suất lắp NLMT (kWp)": c.solarPower,
+      };
+
+      if (mode === 'contractSigning' || c.contractSigning?.isSigned) {
+        baseRow["Nhóm khách hàng"] = isShbtCustomer(c) ? "Sinh hoạt (SHBT)" : "Ngoài sinh hoạt";
+        baseRow["Loại khách hàng"] = classifyCustomerType(c.priceString);
+        baseRow["Trạng thái ký HĐ lại"] = c.contractSigning?.isSigned ? "Đã ký Hợp đồng lại" : "Chưa ký Hợp đồng lại";
+        baseRow["Mã lý do (MA_LDO)"] = c.contractSigning?.maLdo || "";
+        baseRow["Mã HĐ mới"] = c.contractSigning?.maHdongMoi || "";
+        baseRow["Mã HĐ thanh lý"] = c.contractSigning?.maHdongTly || "";
+        baseRow["Ngày hiệu lực"] = c.contractSigning?.ngayHluc || "";
+        baseRow["Ngày thanh lý"] = c.contractSigning?.ngayTly || "";
+        baseRow["Mã sổ GCS cũ"] = c.contractSigning?.maSogcsOld || "";
+        baseRow["Mã sổ GCS mới"] = c.contractSigning?.maSogcsNew || "";
+      }
+
+      return baseRow;
+    });
 
     const worksheet = XLSX.utils.json_to_sheet(exportData);
     const workbook = XLSX.utils.book_new();
@@ -221,26 +301,37 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
   const handleExportExcel = () => {
     if (!activeBookCustomers || activeBookCustomers.length === 0) return;
 
-    if (isPricingTab && ['phase1Direct', 'phase1Indirect', 'phase3Direct', 'phase3Indirect'].includes(mode)) {
+    const fileNameSafeLabel = String(selectedBookCode || 'DanhSach').replace(/[\/\\?%*:|"<>]/g, '-');
+
+    if (isPricingTab && mode !== 'changed' && mode !== 'unchanged') {
       const changedCustomers = activeBookCustomers.filter(c => c.hasPricingChanged);
       const unchangedCustomers = activeBookCustomers.filter(c => !c.hasPricingChanged);
 
-      let phaseName = mode === 'phase1Direct' ? '1_Pha_Truc_Tiep' : 
-                      mode === 'phase1Indirect' ? '1_Pha_Gian_Tiep' : 
-                      mode === 'phase3Direct' ? '3_Pha_Truc_Tiep' : '3_Pha_Gian_Tiep';
+      const modeSuffixMap: Partial<Record<DetailsProps['mode'], string>> = {
+        phase1Direct: '1_Pha_Truc_Tiep',
+        phase1Indirect: '1_Pha_Gian_Tiep',
+        phase3Direct: '3_Pha_Truc_Tiep',
+        phase3Indirect: '3_Pha_Gian_Tiep',
+        stations: 'Tram',
+        types: 'Chung_Loai',
+        tiRatios: 'Ty_So_TI',
+        all: 'Tat_Ca',
+      };
+      const suffix = modeSuffixMap[mode] ? `_${modeSuffixMap[mode]}` : '';
 
-      const fileNamePrefix = String(selectedBookCode || 'DanhSach').replace(/[\/\\?%*:|"<>]/g, '-');
-
-      if (changedCustomers.length > 0) {
-        exportToExcelFile(changedCustomers, `DanhSach_${fileNamePrefix}_${phaseName}_Da_Thay`);
-      }
-      if (unchangedCustomers.length > 0) {
-        exportToExcelFile(unchangedCustomers, `DanhSach_${fileNamePrefix}_${phaseName}_Chua_Thay`);
+      if (changedCustomers.length > 0 && unchangedCustomers.length > 0) {
+        exportToExcelFile(changedCustomers, `DanhSach_${fileNameSafeLabel}${suffix}_Da_Thay`);
+        setTimeout(() => {
+          exportToExcelFile(unchangedCustomers, `DanhSach_${fileNameSafeLabel}${suffix}_Chua_Thay`);
+        }, 150);
+      } else if (changedCustomers.length > 0) {
+        exportToExcelFile(changedCustomers, `DanhSach_${fileNameSafeLabel}${suffix}_Da_Thay`);
+      } else if (unchangedCustomers.length > 0) {
+        exportToExcelFile(unchangedCustomers, `DanhSach_${fileNameSafeLabel}${suffix}_Chua_Thay`);
       }
       return;
     }
 
-    const fileNameSafeLabel = String(selectedBookCode || 'DanhSach').replace(/[\/\\?%*:|"<>]/g, '-');
     exportToExcelFile(activeBookCustomers, `Danh_Sach_${fileNameSafeLabel}`);
   };
 
@@ -251,46 +342,81 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
         "w-full md:w-64 bg-white border-r border-slate-200 flex-col flex-shrink-0 h-full",
         mobilePane === 'categories' ? "flex" : "hidden md:flex"
       )}>
-        <div className="p-4 border-b border-slate-100 bg-slate-50 shrink-0">
-          <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-            {mode === 'all' ? 'Tất cả' : mode === 'stations' ? 'Danh mục Mã Trạm' : mode === 'overdue' ? 'Kiểm định' : mode === 'removedCustomers' ? 'KH Thanh Lý' : mode === 'newCustomers' ? 'KH Lắp Mới' : mode === 'customerTypes' ? 'Loại Khách Hàng' : mode === 'customersWithPE' ? 'Khách Hàng' : mode.includes('phase') ? 'Phân loại pha' : mode === 'types' ? 'Chủng loại công tơ' : mode === 'tiRatios' ? 'Tỷ số TI đấu' : mode === 'notesAndSolar' ? 'Khách hàng NLMT' : mode === 'excludeSpecificPrices' ? 'Lọc chuỗi giá' : 'Danh mục Mã Sổ'}
-          </label>
+        <div className="p-4 border-b border-slate-100 bg-slate-50 shrink-0 flex items-center justify-between gap-2">
+          <div>
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              {mode === 'all' ? 'Tất cả' : mode === 'changed' || mode === 'unchanged' ? 'Trạng thái thay thế' : mode === 'stations' ? 'Danh mục Mã Trạm' : mode === 'overdue' ? 'Kiểm định' : mode === 'removedCustomers' ? 'KH Thanh Lý' : mode === 'newCustomers' ? 'KH Lắp Mới' : mode === 'customerTypes' ? 'Loại Khách Hàng' : mode === 'customersWithPE' ? 'Khách Hàng' : mode === 'contractSigning' ? 'Ký Hợp Đồng (PB1508)' : mode.includes('phase') ? 'Phân loại pha' : mode === 'types' ? 'Chủng loại công tơ' : mode === 'tiRatios' ? 'Tỷ số TI đấu' : mode === 'notesAndSolar' ? 'Khách hàng NLMT' : mode === 'excludeSpecificPrices' ? 'Lọc chuỗi giá' : 'Danh mục Mã Sổ'}
+            </label>
+            {mode === 'contractSigning' ? (
+              <span className="text-[11px] font-bold text-emerald-700">
+                Tổng PB1508: {(groupedCustomers['Tất cả KH PB1508'] || []).length} KH
+              </span>
+            ) : (
+              <span className="text-[11px] font-bold text-slate-600">
+                Tổng: {(Object.values(groupedCustomers) as Customer[][]).reduce((sum, list) => sum + list.length, 0)} KH
+              </span>
+            )}
+          </div>
+          {mode === 'contractSigning' && (
+            <button
+              type="button"
+              onClick={() => exportContractSigningToExcel(groupedCustomers['Tất cả KH PB1508'] || [])}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0 transition-colors"
+              title="Xuất file Excel thống kê đầy đủ PB1508"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Excel PB1508
+            </button>
+          )}
         </div>
         <div className="flex-1 overflow-y-auto py-2">
-          {bookCodes.map(code => (
-            <div
-              key={code}
-              onClick={() => {
-                setSelectedBookCode(code);
-                setSelectedCustomerCode(null);
-                setSearch('');
-                setMobilePane('list');
-              }}
-              className={twMerge(
-                "px-4 py-3 cursor-pointer flex justify-between items-center transition-colors border-b border-slate-50 md:border-none",
-                selectedBookCode === code 
-                   ? "bg-indigo-50 md:border-r-4 border-indigo-600" 
-                   : "hover:bg-slate-50 text-slate-600"
-              )}
-            >
-              <span className={selectedBookCode === code ? "font-bold text-indigo-700" : "font-medium text-sm"}>
-                {code}
-              </span>
-              <div className="flex flex-col items-end shrink-0 ml-2">
-                <span className={twMerge(
-                  "text-[10px] px-2 py-0.5 rounded-full",
-                  selectedBookCode === code ? "bg-indigo-100 text-indigo-600 font-bold" : "bg-slate-100 text-slate-400 font-medium"
-                )}>
-                  {groupedCustomers[code].length} KH
-                </span>
-                {mode === 'notesAndSolar' && (
-                  <span className={twMerge("text-[9px] font-medium mt-1 uppercase", selectedBookCode === code ? "text-indigo-500" : "text-slate-400")}>
-                    {groupedCustomers[code].reduce((sum, c) => sum + (isNaN(parseFloat(c.solarPower?.replace(',', '.') || '0')) ? 0 : parseFloat(c.solarPower?.replace(',', '.') || '0')), 0).toLocaleString('vi-VN')} kWp
-                  </span>
+          {bookCodes.map(code => {
+            const groupList = groupedCustomers[code] || [];
+            const groupChanged = isPricingTab ? groupList.filter(c => c.hasPricingChanged).length : 0;
+            const groupUnchanged = isPricingTab ? groupList.length - groupChanged : 0;
+
+            return (
+              <div
+                key={code}
+                onClick={() => {
+                  setSelectedBookCode(code);
+                  setSelectedCustomerCode(null);
+                  setSearch('');
+                  setMobilePane('list');
+                }}
+                className={twMerge(
+                  "px-4 py-3 cursor-pointer flex justify-between items-center transition-colors border-b border-slate-50 md:border-none",
+                  selectedBookCode === code 
+                     ? "bg-indigo-50 md:border-r-4 border-indigo-600" 
+                     : "hover:bg-slate-50 text-slate-600"
                 )}
+              >
+                <span className={selectedBookCode === code ? "font-bold text-indigo-700" : "font-medium text-sm"}>
+                  {code}
+                </span>
+                <div className="flex flex-col items-end shrink-0 ml-2">
+                  <span className={twMerge(
+                    "text-[10px] px-2 py-0.5 rounded-full",
+                    selectedBookCode === code ? "bg-indigo-100 text-indigo-600 font-bold" : "bg-slate-100 text-slate-400 font-medium"
+                  )}>
+                    {groupList.length} KH
+                  </span>
+                  {isPricingTab && mode !== 'changed' && mode !== 'unchanged' && (
+                    <span className="text-[9px] font-semibold mt-1 text-slate-500">
+                      <span className="text-emerald-700">Đã: {groupChanged}</span>
+                      {' | '}
+                      <span className="text-amber-700">Chưa: {groupUnchanged}</span>
+                    </span>
+                  )}
+                  {mode === 'notesAndSolar' && (
+                    <span className={twMerge("text-[9px] font-medium mt-1 uppercase", selectedBookCode === code ? "text-indigo-500" : "text-slate-400")}>
+                      {groupList.reduce((sum, c) => sum + (isNaN(parseFloat(c.solarPower?.replace(',', '.') || '0')) ? 0 : parseFloat(c.solarPower?.replace(',', '.') || '0')), 0).toLocaleString('vi-VN')} kWp
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </aside>
 
@@ -318,7 +444,7 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
             <button 
               onClick={handleExportExcel} 
               className="p-1.5 text-indigo-600 hover:bg-indigo-50 border border-transparent hover:border-indigo-100 rounded-lg flex items-center justify-center shrink-0 transition-colors"
-              title="Xuất danh sách ra file Excel"
+              title={isPricingTab && mode !== 'changed' && mode !== 'unchanged' ? 'Xuất 02 file Excel (Đã thay & Chưa thay)' : 'Xuất danh sách ra file Excel'}
             >
               <Download className="w-4 h-4" />
             </button>
@@ -331,6 +457,68 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
             className="text-xs border border-slate-200 rounded-md px-2 py-2 sm:py-1.5 w-full sm:w-40 outline-none focus:ring-1 focus:ring-indigo-500 bg-slate-50 transition-shadow" 
           />
         </div>
+        {isPricingTab && mode !== 'changed' && mode !== 'unchanged' && (
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 space-y-2 shrink-0">
+            <div className="grid grid-cols-3 gap-1 bg-slate-200/70 p-0.5 rounded-lg text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setPricingStatusFilter('all')}
+                className={twMerge(
+                  "py-1 px-1.5 rounded-md transition-colors truncate",
+                  pricingStatusFilter === 'all' ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                )}
+              >
+                Tất cả ({activeBookCustomers.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPricingStatusFilter('changed')}
+                className={twMerge(
+                  "py-1 px-1.5 rounded-md transition-colors truncate",
+                  pricingStatusFilter === 'changed' ? "bg-emerald-600 text-white shadow-sm" : "text-emerald-700 hover:bg-emerald-50"
+                )}
+              >
+                Đã thay ({pricingStatusCounts.changed})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPricingStatusFilter('unchanged')}
+                className={twMerge(
+                  "py-1 px-1.5 rounded-md transition-colors truncate",
+                  pricingStatusFilter === 'unchanged' ? "bg-amber-600 text-white shadow-sm" : "text-amber-700 hover:bg-amber-50"
+                )}
+              >
+                Chưa thay ({pricingStatusCounts.unchanged})
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={pricingStatusCounts.changed === 0}
+                onClick={() => {
+                  const fileNameSafeLabel = String(selectedBookCode || 'DanhSach').replace(/[\/\\?%*:|"<>]/g, '-');
+                  exportToExcelFile(activeBookCustomers.filter(c => c.hasPricingChanged), `DanhSach_${fileNameSafeLabel}_Da_Thay`);
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-40 transition-colors"
+              >
+                <Download className="w-3 h-3" />
+                Excel Đã thay ({pricingStatusCounts.changed})
+              </button>
+              <button
+                type="button"
+                disabled={pricingStatusCounts.unchanged === 0}
+                onClick={() => {
+                  const fileNameSafeLabel = String(selectedBookCode || 'DanhSach').replace(/[\/\\?%*:|"<>]/g, '-');
+                  exportToExcelFile(activeBookCustomers.filter(c => !c.hasPricingChanged), `DanhSach_${fileNameSafeLabel}_Chua_Thay`);
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 disabled:opacity-40 transition-colors"
+              >
+                <Download className="w-3 h-3" />
+                Excel Chưa thay ({pricingStatusCounts.unchanged})
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto">
           {filteredCustomers.map(customer => {
             const isSelected = selectedCustomerCode === customer.customerCode;
@@ -353,7 +541,7 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
                 )}
               >
                 <div className="flex justify-between items-start mb-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className={twMerge(
                       "text-[10px] font-mono font-bold",
                       isSelected 
@@ -364,6 +552,18 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
                     </span>
                     {customer.isReplaced && <span className="text-[8px] px-1.5 py-0.5 rounded bg-red-100 text-red-600 font-bold uppercase truncate max-w-[80px]">Có Đổi</span>}
                     {customer.hasPricingChanged && !customer.isReplaced && <span className="text-[8px] px-1.5 py-0.5 rounded bg-red-100 text-red-600 font-bold uppercase truncate max-w-[80px]">Đã Thay</span>}
+                    {isPricingTab && !customer.hasPricingChanged && <span className="text-[8px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-bold uppercase truncate max-w-[80px]">Chưa Thay</span>}
+                    {mode === 'contractSigning' && (
+                      customer.contractSigning?.isSigned ? (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold uppercase">
+                          Đã ký HĐ
+                        </span>
+                      ) : (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-bold uppercase">
+                          Chưa ký HĐ
+                        </span>
+                      )
+                    )}
                   </div>
                   <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">ĐV: {customer.unitCode || '-'}</span>
                 </div>
@@ -374,6 +574,25 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
                   {customer.customerName || 'Không có tên'}
                 </h3>
                 <p className="text-xs text-slate-400 truncate mt-1">{customer.address || 'Chưa có địa chỉ'}</p>
+                {mode === 'contractSigning' && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] font-semibold">
+                    {customer.contractSigning?.isSigned ? (
+                      <>
+                        <span className="text-emerald-700">Lý do: {customer.contractSigning.maLdo || '-'}</span>
+                        {customer.contractSigning.ngayHluc && (
+                          <span className="text-slate-500">• HL: {customer.contractSigning.ngayHluc}</span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className={isShbtCustomer(customer) ? 'text-sky-700' : 'text-violet-700'}>
+                          {isShbtCustomer(customer) ? 'Sinh hoạt (SHBT)' : 'Ngoài sinh hoạt'}
+                        </span>
+                        <span className="text-slate-400">• {classifyCustomerType(customer.priceString)}</span>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -489,6 +708,46 @@ export function Details({ customers, mode, isPricingTab }: DetailsProps) {
                 )}
               </div>
             </div>
+
+            {(mode === 'contractSigning' || selectedCustomer.contractSigning?.isSigned) && isPB1508Customer(selectedCustomer) && (
+              <div className="mt-6">
+                <h4 className="text-[10px] font-bold text-emerald-700 uppercase tracking-widest">
+                  Thông tin Ký Hợp Đồng lại (PB1508)
+                </h4>
+                <div className="mt-2 bg-emerald-50/50 p-4 rounded-xl border border-emerald-200 space-y-2">
+                  <DetailRow
+                    label="Trạng thái ký HĐ lại"
+                    value={selectedCustomer.contractSigning?.isSigned ? 'Đã ký Hợp đồng lại' : 'Chưa ký Hợp đồng lại'}
+                  />
+                  <DetailRow
+                    label="Nhóm khách hàng"
+                    value={isShbtCustomer(selectedCustomer) ? 'Sinh hoạt (SHBT)' : 'Ngoài sinh hoạt'}
+                  />
+                  <DetailRow
+                    label="Loại khách hàng"
+                    value={classifyCustomerType(selectedCustomer.priceString)}
+                  />
+                  {selectedCustomer.contractSigning?.isSigned && (
+                    <>
+                      <DetailRow label="Mã lý do (MA_LDO)" value={selectedCustomer.contractSigning.maLdo} mono />
+                      <DetailRow label="Mã HĐ mới (MA_HDONG_MOI)" value={selectedCustomer.contractSigning.maHdongMoi} mono />
+                      <DetailRow label="Mã HĐ thanh lý (MA_HDONG_TLY)" value={selectedCustomer.contractSigning.maHdongTly} mono />
+                      <DetailRow label="Ngày hiệu lực (NGAY_HLUC)" value={selectedCustomer.contractSigning.ngayHluc} />
+                      <DetailRow label="Ngày thanh lý (NGAY_TLY)" value={selectedCustomer.contractSigning.ngayTly} />
+                      <DetailRow
+                        label="Mã sổ GCS (Cũ → Mới)"
+                        value={`${selectedCustomer.contractSigning.maSogcsOld || '-'} → ${selectedCustomer.contractSigning.maSogcsNew || '-'}`}
+                        mono
+                      />
+                      <DetailRow
+                        label="Chuỗi giá (Cũ → Mới)"
+                        value={`${selectedCustomer.contractSigning.chuoiGiaOld || '-'} → ${selectedCustomer.contractSigning.chuoiGiaNew || '-'}`}
+                      />
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Phần Hiện Trường Data */}
             <FieldWorkSection customerCode={selectedCustomer.customerCode} />

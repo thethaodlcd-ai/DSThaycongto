@@ -1,0 +1,77 @@
+{
+  "entities": {
+    "FieldCustomerData": {
+      "title": "FieldCustomerData",
+      "description": "Field survey metadata for an electricity customer.",
+      "type": "object",
+      "properties": {
+        "meterNumber": {
+          "type": "string",
+          "description": "Installed meter serial number",
+          "maxLength": 100
+        },
+        "coordinates": {
+          "type": "string",
+          "description": "GPS coordinates string (lat, lng)",
+          "maxLength": 100
+        },
+        "constructionStatus": {
+          "type": "string",
+          "description": "Meter replacement status",
+          "enum": ["Chờ thay", "Đã thay", "Tạm hoãn", ""]
+        },
+        "meterReplacementDate": {
+          "type": "string",
+          "description": "Date of meter replacement (YYYY-MM-DD)",
+          "maxLength": 30
+        }
+      }
+    },
+    "FieldImage": {
+      "title": "FieldImage",
+      "description": "Captured field photo stored as compressed Base64 data URL with metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique image ID matching document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "url": {
+          "type": "string",
+          "description": "Compressed image data URL",
+          "maxLength": 950000
+        },
+        "lat": {
+          "type": "number",
+          "description": "Optional GPS latitude"
+        },
+        "lng": {
+          "type": "number",
+          "description": "Optional GPS longitude"
+        },
+        "timestamp": {
+          "type": "number",
+          "description": "Capture Unix timestamp in milliseconds"
+        },
+        "type": {
+          "type": "string",
+          "description": "Image category",
+          "enum": ["general", "meter"]
+        }
+      },
+      "required": ["id", "url", "timestamp", "type"]
+    }
+  },
+  "firestore": {
+    "/field_data/{customerId}": {
+      "schema": { "$ref": "#/entities/FieldCustomerData" },
+      "description": "Customer field inspection metadata."
+    },
+    "/field_data/{customerId}/images/{imageId}": {
+      "schema": { "$ref": "#/entities/FieldImage" },
+      "description": "Captured field images for a customer."
+    }
+  }
+}

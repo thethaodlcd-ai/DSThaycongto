@@ -18,10 +18,11 @@ export default function App() {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'details' | 'periodic' | 'pricing' | 'ti' | 'sourcePoints'>('overview');
-  const [detailsMode, setDetailsMode] = useState<'books' | 'stations' | 'all' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'excludeSpecificPrices' | 'periodic2026' | 'replaced2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE'>('books');
+  const [detailsMode, setDetailsMode] = useState<'books' | 'stations' | 'all' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'excludeSpecificPrices' | 'periodic2026' | 'replaced2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'contractSigning'>('books');
+  const [detailsInitialCategory, setDetailsInitialCategory] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const { customers, tiCustomers, sourcePoints, tiSourcePoints, loading, error, fetchCustomers } = useGoogleSheets(accessToken);
+  const { customers, tiCustomers, sourcePoints, tiSourcePoints, loading, error, fetchCustomers, importContractFile, resetContractFile, contractFileName } = useGoogleSheets(accessToken);
 
   useEffect(() => {
     // Note: this hook might fail if the dummy firebase config throws error during init Auth.
@@ -191,7 +192,13 @@ export default function App() {
             Tổng Quan
           </button>
           <button
-            onClick={() => setActiveTab('details')}
+            onClick={() => {
+              if (activeTab !== 'details' && detailsMode === 'removedCustomers') {
+                setDetailsMode('books');
+                setDetailsInitialCategory(null);
+              }
+              setActiveTab('details');
+            }}
             className={twMerge(
               'shrink-0 flex-1 sm:flex-none px-4 sm:px-6 py-2 rounded-md text-xs sm:text-sm transition-colors text-center whitespace-nowrap',
               activeTab === 'details'
@@ -274,13 +281,17 @@ export default function App() {
             {activeTab === 'overview' ? (
               <Overview 
                 customers={customers}
-                onNavigate={(mode) => {
+                onNavigate={(mode, initialCategory) => {
                   setDetailsMode(mode);
+                  setDetailsInitialCategory(initialCategory ?? null);
                   setActiveTab('details');
                 }}
+                onImportContractFile={importContractFile}
+                onResetContractFile={resetContractFile}
+                contractFileName={contractFileName}
               />
             ) : activeTab === 'details' ? (
-              <Details customers={customers} mode={detailsMode} />
+              <Details customers={customers} mode={detailsMode} initialCategory={detailsInitialCategory} />
             ) : activeTab === 'periodic' ? (
               <PeriodicList customers={customers} />
             ) : activeTab === 'pricing' ? (
@@ -300,7 +311,10 @@ export default function App() {
             <span className={clsx("w-2 h-2 rounded-full", accessToken ? "bg-green-500" : "bg-yellow-500")}></span> 
             {accessToken ? "Kết nối API an toàn" : "Kết nối qua URL Public CSV"}
           </span>
-          <span>Tổng cộng: {customers.length} khách hàng</span>
+          <span>
+            Tổng cộng: {customers.filter(c => c.status !== 'removed').length} khách hàng
+            {customers.some(c => c.status === 'removed') && ` (Thanh lý: ${customers.filter(c => c.status === 'removed').length})`}
+          </span>
         </div>
         <div>Phiên bản 2.4.0</div>
       </footer>

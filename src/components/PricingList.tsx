@@ -1,10 +1,10 @@
 import { useMemo, useState, ReactNode } from 'react';
 import { Customer } from '../types/customer';
-import { Users, Box, GitCompare, Activity, Settings2, Zap, Building2, CheckCircle2 } from 'lucide-react';
+import { Users, Box, GitCompare, Activity, Settings2, Zap, Building2, CheckCircle2, Clock } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { Details } from './Details';
 
-export type PricingMode = 'all' | 'stations' | 'types' | 'tiRatios' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'changed';
+export type PricingMode = 'all' | 'changed' | 'unchanged' | 'stations' | 'types' | 'tiRatios' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect';
 
 export function PricingList({ customers }: { customers: Customer[] }) {
   const [viewMode, setViewMode] = useState<PricingMode>('all');
@@ -37,12 +37,19 @@ export function PricingList({ customers }: { customers: Customer[] }) {
     const phase3DirectChanged = phase3DirectList.filter(c => c.hasPricingChanged).length;
     const phase3IndirectChanged = phase3IndirectList.filter(c => c.hasPricingChanged).length;
 
+    const phase1DirectUnchanged = phase1Direct - phase1DirectChanged;
+    const phase1IndirectUnchanged = phase1Indirect - phase1IndirectChanged;
+    const phase3DirectUnchanged = phase3Direct - phase3DirectChanged;
+    const phase3IndirectUnchanged = phase3Indirect - phase3IndirectChanged;
+
     const changedCount = pricingCustomers.filter(c => c.hasPricingChanged).length;
+    const unchangedCount = totalCustomers - changedCount;
   
     return { 
       totalCustomers, totalStations, totalTypes, totalTiRatios, 
-      phase1Direct, phase1Indirect, phase3Direct, phase3Indirect, changedCount,
-      phase1DirectChanged, phase1IndirectChanged, phase3DirectChanged, phase3IndirectChanged
+      phase1Direct, phase1Indirect, phase3Direct, phase3Indirect, changedCount, unchangedCount,
+      phase1DirectChanged, phase1IndirectChanged, phase3DirectChanged, phase3IndirectChanged,
+      phase1DirectUnchanged, phase1IndirectUnchanged, phase3DirectUnchanged, phase3IndirectUnchanged
     };
   }, [pricingCustomers]);
 
@@ -51,12 +58,18 @@ export function PricingList({ customers }: { customers: Customer[] }) {
       <div className="bg-white border-b border-slate-200 px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 shrink-0">
         <div>
           <h2 className="text-xl font-bold text-slate-900">Danh Sách Thay Thời Gian Cho Biểu Giá</h2>
-          <p className="text-sm text-slate-500 font-medium mt-1">Đã tìm thấy {pricingCustomers.length} khách hàng có chuỗi giá khớp</p>
+          <p className="text-sm text-slate-500 font-medium mt-1">
+            Tổng: <span className="font-bold text-slate-800">{pricingCustomers.length}</span> khách hàng
+            {' • '}
+            <span className="font-bold text-emerald-700">Đã thay thế: {stats.changedCount}</span>
+            {' • '}
+            <span className="font-bold text-amber-700">Chưa thay thế: {stats.unchangedCount}</span>
+          </p>
         </div>
       </div>
 
       <div className="bg-white border-b border-slate-200 px-6 py-4 shrink-0 overflow-x-auto scrollbar-hide">
-        <div className="flex md:grid md:grid-cols-3 lg:grid-cols-4 gap-4 min-w-max md:min-w-0">
+        <div className="flex md:grid md:grid-cols-3 lg:grid-cols-5 gap-4 min-w-max md:min-w-0">
           <StatCard
             icon={Users}
             title="Khách hàng"
@@ -66,10 +79,17 @@ export function PricingList({ customers }: { customers: Customer[] }) {
           />
           <StatCard
             icon={CheckCircle2}
-            title="Khách Hàng Đã Thay"
+            title="Đã thay thế"
             value={stats.changedCount}
             onClick={() => setViewMode('changed')}
             active={viewMode === 'changed'}
+          />
+          <StatCard
+            icon={Clock}
+            title="Chưa thay thế"
+            value={stats.unchangedCount}
+            onClick={() => setViewMode('unchanged')}
+            active={viewMode === 'unchanged'}
           />
           <StatCard
             icon={Building2}
@@ -96,7 +116,7 @@ export function PricingList({ customers }: { customers: Customer[] }) {
             icon={Zap}
             title="1 Pha Trực Tiếp"
             value={stats.phase1Direct}
-            subValue={`(Đã thay: ${stats.phase1DirectChanged})`}
+            subValue={`Đã: ${stats.phase1DirectChanged} | Chưa: ${stats.phase1DirectUnchanged}`}
             onClick={() => setViewMode('phase1Direct')}
             active={viewMode === 'phase1Direct'}
           />
@@ -104,7 +124,7 @@ export function PricingList({ customers }: { customers: Customer[] }) {
             icon={Settings2}
             title="1 Pha Gián Tiếp"
             value={stats.phase1Indirect}
-            subValue={`(Đã thay: ${stats.phase1IndirectChanged})`}
+            subValue={`Đã: ${stats.phase1IndirectChanged} | Chưa: ${stats.phase1IndirectUnchanged}`}
             onClick={() => setViewMode('phase1Indirect')}
             active={viewMode === 'phase1Indirect'}
           />
@@ -112,7 +132,7 @@ export function PricingList({ customers }: { customers: Customer[] }) {
             icon={Activity}
             title="3 Pha Trực Tiếp"
             value={stats.phase3Direct}
-            subValue={`(Đã thay: ${stats.phase3DirectChanged})`}
+            subValue={`Đã: ${stats.phase3DirectChanged} | Chưa: ${stats.phase3DirectUnchanged}`}
             onClick={() => setViewMode('phase3Direct')}
             active={viewMode === 'phase3Direct'}
           />
@@ -120,7 +140,7 @@ export function PricingList({ customers }: { customers: Customer[] }) {
             icon={Settings2}
             title="3 Pha Gián Tiếp"
             value={stats.phase3Indirect}
-            subValue={`(Đã thay: ${stats.phase3IndirectChanged})`}
+            subValue={`Đã: ${stats.phase3IndirectChanged} | Chưa: ${stats.phase3IndirectUnchanged}`}
             onClick={() => setViewMode('phase3Indirect')}
             active={viewMode === 'phase3Indirect'}
           />

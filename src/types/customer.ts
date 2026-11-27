@@ -1,3 +1,18 @@
+export interface ContractSigningInfo {
+  isSigned: boolean;
+  maHdongTly: string;
+  maHdongMoi: string;
+  ngayTly: string;
+  ngayHluc: string;
+  maLdo: string;
+  maSogcsOld: string;
+  maSogcsNew: string;
+  tenKhangOld: string;
+  tenKhangNew: string;
+  chuoiGiaOld: string;
+  chuoiGiaNew: string;
+}
+
 export interface Customer {
   unitCode: string; // Mã đơn vị
   deviceCode: string; // Mã thiết bị
@@ -31,6 +46,7 @@ export interface Customer {
   status?: 'existing' | 'new' | 'removed'; // Trạng thái tồn tại giữa 2 file
   hasPricingChanged?: boolean; // Khách Hàng Đã Thay (Biểu giá)
   isInPricingSheet?: boolean; // Co mat trong Danh Sách Thay Đổi Biểu Giá
+  contractSigning?: ContractSigningInfo;
   
   // Aliases for compatibility
   address?: string;
