@@ -5,7 +5,7 @@ import { ChevronRight, FileSpreadsheet, MapPin, Phone, Zap, MonitorSmartphone, S
 import { twMerge } from 'tailwind-merge';
 import { isExpiringSoonOrOverdue, isTargetYear } from '../utils/dateHelpers';
 import { exportContractSigningToExcel, isPB1508Customer } from '../utils/contractSigningUtils';
-import { classifyCustomerType, isShbtCustomer } from '../utils/customerClassification';
+import { classifyCustomerType, isShbtCustomer, MAIN_CUSTOMER_TYPE_LABELS } from '../utils/customerClassification';
 
 import { FieldWorkSection } from './FieldWorkSection';
 
@@ -14,9 +14,10 @@ interface DetailsProps {
   mode: 'books' | 'stations' | 'all' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'excludeSpecificPrices' | 'periodic2026' | 'replaced2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'changed' | 'unchanged' | 'contractSigning';
   isPricingTab?: boolean;
   initialCategory?: string | null;
+  stationNames?: Record<string, string>;
 }
 
-export function Details({ customers, mode, isPricingTab, initialCategory }: DetailsProps) {
+export function Details({ customers, mode, isPricingTab, initialCategory, stationNames }: DetailsProps) {
   const [selectedBookCode, setSelectedBookCode] = useState<string | null>(null);
   const [selectedCustomerCode, setSelectedCustomerCode] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -32,7 +33,7 @@ export function Details({ customers, mode, isPricingTab, initialCategory }: Deta
     } else if (mode === 'changedCustomers') {
       groups['Khách hàng có thay đổi'] = currentCustomers.filter(c => c.changes && Object.keys(c.changes).length > 0);
     } else if (mode === 'customersWithPE') {
-      groups['Khách hàng có PE'] = currentCustomers
+      const peCustomers = currentCustomers
         .filter(c => c.customerCode && c.customerCode.includes('PE'))
         .sort((a, b) => {
           // Extract numbers from PE string, e.g. "PE123" -> 123
@@ -40,6 +41,23 @@ export function Details({ customers, mode, isPricingTab, initialCategory }: Deta
           const numB = parseInt((b.customerCode || '').replace(/\D/g, ''), 10) || 0;
           return numA - numB;
         });
+
+      groups['Tất cả KH có PE'] = peCustomers;
+      MAIN_CUSTOMER_TYPE_LABELS.forEach(label => {
+        groups[label] = [];
+      });
+      const otherPe: Customer[] = [];
+      peCustomers.forEach(c => {
+        const label = classifyCustomerType(c.priceString);
+        if (label === 'Khác') {
+          otherPe.push(c);
+        } else {
+          groups[label].push(c);
+        }
+      });
+      if (otherPe.length > 0) {
+        groups['Khác'] = otherPe;
+      }
     } else if (mode === 'overdue') {
       groups['QUÁ HẠN KIỂN ĐINH (%)'] = currentCustomers.filter(c => isExpiringSoonOrOverdue(c.inspectionExpiry));
     } else if (mode === 'periodic2026') {
@@ -155,7 +173,9 @@ export function Details({ customers, mode, isPricingTab, initialCategory }: Deta
       groups['Tất cả KH PB1508'] = pb1508;
     } else if (mode === 'stations') {
       for (const customer of currentCustomers) {
-        const key = customer.stationCode || 'Không có mã trạm';
+        const code = String(customer.stationCode || '').trim();
+        const stName = code ? stationNames?.[code] : undefined;
+        const key = !code ? 'Không có mã trạm' : stName ? `${code}-${stName}` : code;
         if (!groups[key]) groups[key] = [];
         groups[key].push(customer);
       }
@@ -167,10 +187,10 @@ export function Details({ customers, mode, isPricingTab, initialCategory }: Deta
       }
     }
     return groups;
-  }, [customers, mode]);
+  }, [customers, mode, stationNames]);
 
   const bookCodes = useMemo(
-    () => (mode === 'contractSigning' ? Object.keys(groupedCustomers) : Object.keys(groupedCustomers).sort()),
+    () => (mode === 'contractSigning' || mode === 'customersWithPE' ? Object.keys(groupedCustomers) : Object.keys(groupedCustomers).sort()),
     [groupedCustomers, mode]
   );
 
@@ -265,6 +285,7 @@ export function Details({ customers, mode, isPricingTab, initialCategory }: Deta
         "Số trụ": c.poleNumber,
         "Mã sổ ghi điện": c.bookCode,
         "Mã trạm": c.stationCode,
+        "Tên trạm": stationNames?.[String(c.stationCode || '').trim()] || "",
         "Số điiện thoại": c.phoneNumber,
         "Chuỗi giá": c.priceString,
         "Loại trực tiếp, gián giếp": c.directIndirectType,
@@ -272,6 +293,10 @@ export function Details({ customers, mode, isPricingTab, initialCategory }: Deta
         "Ghi chú": c.notes,
         "Công suất lắp NLMT (kWp)": c.solarPower,
       };
+
+      if (mode === 'customersWithPE' || mode === 'customerTypes') {
+        baseRow["Loại khách hàng"] = classifyCustomerType(c.priceString);
+      }
 
       if (mode === 'contractSigning' || c.contractSigning?.isSigned) {
         baseRow["Nhóm khách hàng"] = isShbtCustomer(c) ? "Sinh hoạt (SHBT)" : "Ngoài sinh hoạt";
@@ -350,6 +375,10 @@ export function Details({ customers, mode, isPricingTab, initialCategory }: Deta
             {mode === 'contractSigning' ? (
               <span className="text-[11px] font-bold text-emerald-700">
                 Tổng PB1508: {(groupedCustomers['Tất cả KH PB1508'] || []).length} KH
+              </span>
+            ) : mode === 'customersWithPE' ? (
+              <span className="text-[11px] font-bold text-indigo-700">
+                Tổng PE: {(groupedCustomers['Tất cả KH có PE'] || []).length} KH
               </span>
             ) : (
               <span className="text-[11px] font-bold text-slate-600">
@@ -666,7 +695,14 @@ export function Details({ customers, mode, isPricingTab, initialCategory }: Deta
                 <div>
                   <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Vị trí & Thông tin lưới</h4>
                   <div className="mt-2 bg-slate-50 p-4 rounded-xl border border-slate-100 space-y-2">
-                    <DetailRow label="Mã trạm" value={selectedCustomer.stationCode} />
+                    <DetailRow
+                      label="Mã trạm"
+                      value={
+                        selectedCustomer.stationCode && stationNames?.[String(selectedCustomer.stationCode).trim()]
+                          ? `${selectedCustomer.stationCode}-${stationNames[String(selectedCustomer.stationCode).trim()]}`
+                          : selectedCustomer.stationCode
+                      }
+                    />
                     <DetailRow label="Số trụ" value={selectedCustomer.poleNumber} />
                     <DetailRow label="Khu vực" value={[selectedCustomer.areaCode, selectedCustomer.areaNumber].filter(Boolean).join(" - ")} />
                     <DetailRow label="Mã điểm đo" value={selectedCustomer.measurementPointCode} />

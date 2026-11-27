@@ -3,7 +3,7 @@ import { Customer } from '../types/customer';
 import { Users, Book, Building2, AlertTriangle, Zap, Activity, Box, GitCompare, FileText, Settings2, CalendarClock, FileEdit, Trash2, PlusCircle, Shapes, FileCheck2, Upload, Download, RotateCcw } from 'lucide-react';
 import { isExpiringSoonOrOverdue, isTargetYear } from '../utils/dateHelpers';
 import { exportContractSigningToExcel, isPB1508Customer } from '../utils/contractSigningUtils';
-import { isShbtCustomer } from '../utils/customerClassification';
+import { classifyCustomerType, CustomerTypeLabel, isShbtCustomer, MAIN_CUSTOMER_TYPE_LABELS } from '../utils/customerClassification';
 
 interface OverviewProps {
   customers: Customer[];
@@ -104,7 +104,20 @@ export function Overview({ customers, onNavigate, onImportContractFile, onResetC
     const phase3Direct = currentCustomers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('trực tiếp')).length;
     const phase3Indirect = currentCustomers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('gián tiếp')).length;
 
-    const peCount = currentCustomers.filter(c => c.customerCode?.includes('PE')).length;
+    const peCustomers = currentCustomers.filter(c => c.customerCode?.includes('PE'));
+    const peCount = peCustomers.length;
+    const peTypeCounts: Record<CustomerTypeLabel, number> = {
+      'Sinh hoạt (SHBT)': 0,
+      'Bệnh viện - Trường học (CQBV)': 0,
+      'Cơ quan hành chính (CQHC)': 0,
+      'Kinh doanh (KDDV)': 0,
+      'Sản xuất (SXBT)': 0,
+      'Nhiều loại giá (Hỗn hợp)': 0,
+      'Khác': 0,
+    };
+    peCustomers.forEach(c => {
+      peTypeCounts[classifyCustomerType(c.priceString)]++;
+    });
 
     // Ký hợp đồng lại (chỉ lấy khách hàng có mã PB1508)
     const pb1508Customers = currentCustomers.filter(isPB1508Customer);
@@ -147,6 +160,7 @@ export function Overview({ customers, onNavigate, onImportContractFile, onResetC
       phase3Direct,
       phase3Indirect,
       peCount,
+      peTypeCounts,
       pb1508Customers,
       pb1508Total: pb1508Customers.length,
       pb1508Signed: pb1508SignedList.length,
@@ -297,6 +311,72 @@ export function Overview({ customers, onNavigate, onImportContractFile, onResetC
             onClick={() => onNavigate('contractSigning')}
           />
         </div>
+
+        {/* Mục Khách hàng có PE chia theo loại khách hàng */}
+        <section className="bg-white rounded-2xl border border-indigo-100 shadow-sm p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-100 text-red-500 flex items-center justify-center shrink-0">
+                <Zap className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-slate-900">
+                  Khách hàng có PE theo loại khách hàng ({stats.peCount} KH)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 font-medium">
+                  Phân loại toàn bộ khách hàng có mã PE theo chuỗi giá sử dụng điện.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('customersWithPE', 'Tất cả KH có PE')}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors shrink-0"
+            >
+              Xem tất cả KH có PE
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {MAIN_CUSTOMER_TYPE_LABELS.map(label => {
+              const count = stats.peTypeCounts[label];
+              const pct = stats.peCount > 0 ? ((count / stats.peCount) * 100).toFixed(1) : '0.0';
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => onNavigate('customersWithPE', label)}
+                  className="text-left p-4 rounded-xl bg-slate-50 hover:bg-indigo-50/70 border border-slate-200 hover:border-indigo-300 transition-all flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-800 truncate" title={label}>
+                      {label}
+                    </p>
+                    <p className="text-[11px] text-slate-500 font-medium mt-1">
+                      Chiếm {pct}% nhóm PE
+                    </p>
+                  </div>
+                  <span className="text-xl font-black text-indigo-700 shrink-0">{count}</span>
+                </button>
+              );
+            })}
+            {stats.peTypeCounts['Khác'] > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate('customersWithPE', 'Khác')}
+                className="text-left p-4 rounded-xl bg-slate-50 hover:bg-indigo-50/70 border border-slate-200 hover:border-indigo-300 transition-all flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-800">Khác</p>
+                  <p className="text-[11px] text-slate-500 font-medium mt-1">
+                    Chiếm {stats.peCount > 0 ? ((stats.peTypeCounts['Khác'] / stats.peCount) * 100).toFixed(1) : '0.0'}% nhóm PE
+                  </p>
+                </div>
+                <span className="text-xl font-black text-indigo-700 shrink-0">{stats.peTypeCounts['Khác']}</span>
+              </button>
+            )}
+          </div>
+        </section>
 
         {/* Mục KÝ HỢP ĐỒNG (PB1508) */}
         <section className="bg-white rounded-2xl border border-emerald-200 shadow-sm p-6 space-y-5">

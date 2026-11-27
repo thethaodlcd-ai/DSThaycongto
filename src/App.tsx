@@ -22,7 +22,7 @@ export default function App() {
   const [detailsInitialCategory, setDetailsInitialCategory] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const { customers, tiCustomers, sourcePoints, tiSourcePoints, loading, error, fetchCustomers, importContractFile, resetContractFile, contractFileName } = useGoogleSheets(accessToken);
+  const { customers, tiCustomers, sourcePoints, tiSourcePoints, stationNames, loading, error, fetchCustomers, importContractFile, resetContractFile, contractFileName } = useGoogleSheets(accessToken);
 
   useEffect(() => {
     // Note: this hook might fail if the dummy firebase config throws error during init Auth.
@@ -291,11 +291,11 @@ export default function App() {
                 contractFileName={contractFileName}
               />
             ) : activeTab === 'details' ? (
-              <Details customers={customers} mode={detailsMode} initialCategory={detailsInitialCategory} />
+              <Details customers={customers} mode={detailsMode} initialCategory={detailsInitialCategory} stationNames={stationNames} />
             ) : activeTab === 'periodic' ? (
-              <PeriodicList customers={customers} />
+              <PeriodicList customers={customers} stationNames={stationNames} />
             ) : activeTab === 'pricing' ? (
-              <PricingList customers={customers} />
+              <PricingList customers={customers} stationNames={stationNames} />
             ) : activeTab === 'ti' ? (
               <TIList customers={customers} tiCustomers={tiCustomers} />
             ) : (

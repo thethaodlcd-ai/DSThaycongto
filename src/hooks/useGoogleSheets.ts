@@ -9,6 +9,35 @@ import {
 
 const SPREADSHEET_ID = '1eAoUT8U-vRVU8RBF8TrdvFoZmRiEzRR1Tnq3oiwgia0';
 
+function parseStationNamesFromMatrix(matrix: unknown[][]): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (!matrix || matrix.length === 0) return map;
+
+  let hdIndex = 0;
+  for (let i = 0; i < Math.min(matrix.length, 5); i++) {
+    const row = matrix[i] || [];
+    if (row.some(cell => String(cell).toLowerCase().includes('mã trạm') || String(cell).toLowerCase().includes('ma_tram'))) {
+      hdIndex = i;
+      break;
+    }
+  }
+
+  const headers = (matrix[hdIndex] || []).map(h => String(h || '').toLowerCase().trim());
+  const codeIdx = headers.findIndex(h => h === 'mã trạm' || h === 'ma_tram' || h.includes('mã trạm'));
+  const nameIdx = headers.findIndex(h => h === 'tên trạm' || h === 'ten_tram' || h.includes('tên trạm'));
+  if (codeIdx === -1 || nameIdx === -1) return map;
+
+  for (let r = hdIndex + 1; r < matrix.length; r++) {
+    const row = matrix[r] || [];
+    const code = String(row[codeIdx] ?? '').trim();
+    const name = String(row[nameIdx] ?? '').trim();
+    if (code && name) {
+      map[code] = name;
+    }
+  }
+  return map;
+}
+
 export function useGoogleSheets(accessToken: string | null) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -16,6 +45,7 @@ export function useGoogleSheets(accessToken: string | null) {
   const [tiCustomers, setTiCustomers] = useState<any[]>([]);
   const [sourcePoints, setSourcePoints] = useState<any[]>([]);
   const [tiSourcePoints, setTiSourcePoints] = useState<any[]>([]);
+  const [stationNames, setStationNames] = useState<Record<string, string>>({});
   const [defaultContractMap, setDefaultContractMap] = useState<Map<string, ContractSigningInfo>>(new Map());
   const [uploadedContractMap, setUploadedContractMap] = useState<Map<string, ContractSigningInfo> | null>(null);
   const [contractFileName, setContractFileName] = useState<string | null>(null);
@@ -48,6 +78,7 @@ export function useGoogleSheets(accessToken: string | null) {
         let tiDauNguonSheetTitle = null;
         let pricingChangeSheetTitle = null;
         let contractSigningSheetTitle = null;
+        let stationNamesSheetTitle = null;
         for (const s of metaData.sheets) {
           const title = `${s.properties.title}`.toLowerCase();
           if (title.includes('phải thay định kỳ') || title === 'danh sách phải thay định kỳ') {
@@ -67,6 +98,9 @@ export function useGoogleSheets(accessToken: string | null) {
           }
           if (title.includes('ký hợp đồng') || title.includes('hợp đồng lại')) {
             contractSigningSheetTitle = s.properties.title;
+          }
+          if (title.includes('tên trạm') || (title.includes('mã trạm') && title.includes('trạm'))) {
+            stationNamesSheetTitle = s.properties.title;
           }
           if (s.properties.sheetId === 1131885151) tiSheetTitle = s.properties.title;
           if (s.properties.sheetId === 1880586484) sourcePointsSheetTitle = s.properties.title;
@@ -346,6 +380,25 @@ export function useGoogleSheets(accessToken: string | null) {
           }
         }
 
+        let fetchedStationNames: Record<string, string> = {};
+        if (stationNamesSheetTitle) {
+          try {
+            const stRes = await fetch(
+              `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${encodeURIComponent(stationNamesSheetTitle)}!A1:F`,
+              { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+            if (stRes.ok) {
+              const rawStData = await stRes.json();
+              if (rawStData.values && Array.isArray(rawStData.values)) {
+                fetchedStationNames = parseStationNamesFromMatrix(rawStData.values);
+              }
+            }
+          } catch (e) {
+            console.error("Failed to fetch station names sheet", e);
+          }
+        }
+
+        setStationNames(fetchedStationNames);
         setDefaultContractMap(fetchedContractMap);
         setTiCustomers(fetchedTiData);
         setSourcePoints(fetchedSourcePointsData);
@@ -361,9 +414,10 @@ export function useGoogleSheets(accessToken: string | null) {
         const url6 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20thay%20%C4%91%E1%BB%95i%20bi%E1%BB%83u%20gi%C3%A1`;
         const url7 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20ph%E1%BA%A3i%20thay%20%C4%91%E1%BB%8Bnh%20k%E1%BB%B3`;
         const url8 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Danh sách đã ký Hợp đồng lại')}`;
+        const url9 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Mã trạm và tên Trạm')}`;
 
         try {
-          const [text1, text2, text3, text4, text5, text6, text7, text8] = await Promise.all([
+          const [text1, text2, text3, text4, text5, text6, text7, text8, text9] = await Promise.all([
             fetch(url1).then(r => r.text()),
             fetch(url2).then(r => r.text()),
             fetch(url3).then(r => r.text()).catch(() => ''),
@@ -371,7 +425,8 @@ export function useGoogleSheets(accessToken: string | null) {
             fetch(url5).then(r => r.text()).catch(() => ''),
             fetch(url6).then(r => r.text()).catch(() => ''),
             fetch(url7).then(r => r.text()).catch(() => ''),
-            fetch(url8).then(r => r.text()).catch(() => '')
+            fetch(url8).then(r => r.text()).catch(() => ''),
+            fetch(url9).then(r => r.text()).catch(() => '')
           ]);
 
           let parsedMain: Customer[] = [];
@@ -612,6 +667,21 @@ export function useGoogleSheets(accessToken: string | null) {
             });
           }
 
+          let fetchedStationNames: Record<string, string> = {};
+          if (text9) {
+            Papa.parse(text9, {
+              header: false,
+              skipEmptyLines: true,
+              complete: (results) => {
+                const data = results.data as string[][];
+                if (data.length > 0) {
+                  fetchedStationNames = parseStationNamesFromMatrix(data);
+                }
+              }
+            });
+          }
+
+          setStationNames(fetchedStationNames);
           setDefaultContractMap(fetchedContractMap);
           setTiCustomers(fetchedTiData);
           setSourcePoints(fetchedSourcePointsData);
@@ -662,6 +732,7 @@ export function useGoogleSheets(accessToken: string | null) {
     tiCustomers,
     sourcePoints,
     tiSourcePoints,
+    stationNames,
     loading,
     error,
     fetchCustomers,
