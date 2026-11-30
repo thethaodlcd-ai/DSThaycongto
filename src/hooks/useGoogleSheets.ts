@@ -38,6 +38,68 @@ function parseStationNamesFromMatrix(matrix: unknown[][]): Record<string, string
   return map;
 }
 
+type NlmtSupplement = {
+  tiRatio: string;
+  notes: string;
+  solarPower: string;
+  directIndirectType: string;
+};
+
+function buildNlmtMapFromRows(rows: unknown[][], checkHeader = true): Map<string, NlmtSupplement> {
+  const map = new Map<string, NlmtSupplement>();
+  if (!rows || rows.length === 0) return map;
+
+  let startIndex = 0;
+  if (checkHeader) {
+    const firstCell = String(rows[0]?.[0] ?? '').toLowerCase();
+    const isHeader =
+      firstCell.includes('mã đơn vị') ||
+      firstCell.includes('stt') ||
+      firstCell.includes('ma don') ||
+      firstCell === '"mã đơn vị"';
+    startIndex = isHeader ? 1 : 0;
+  }
+
+  for (let i = startIndex; i < rows.length; i++) {
+    const row = (rows[i] || []).map(cell => String(cell ?? ''));
+    const parsed = parseCustomerData(row);
+    const code = String(parsed.customerCode || '').trim().toUpperCase();
+    if (!code) continue;
+
+    const existing = map.get(code);
+    const tiRatio = String(parsed.tiRatio || '').trim();
+    const notes = String(parsed.notes || '').trim();
+    const solarPower = String(parsed.solarPower || '').trim();
+    const directIndirectType = String(parsed.directIndirectType || '').trim();
+
+    map.set(code, {
+      tiRatio: existing?.tiRatio || tiRatio,
+      notes: existing?.notes || notes,
+      solarPower: existing?.solarPower || solarPower,
+      directIndirectType: existing?.directIndirectType || directIndirectType,
+    });
+  }
+
+  return map;
+}
+
+function enrichCustomersWithNlmt(list: Customer[], nlmtMap: Map<string, NlmtSupplement>): Customer[] {
+  if (!nlmtMap || nlmtMap.size === 0) return list;
+  return list.map(c => {
+    const code = String(c.customerCode || '').trim().toUpperCase();
+    if (!code) return c;
+    const nlmt = nlmtMap.get(code);
+    if (!nlmt) return c;
+    return {
+      ...c,
+      tiRatio: String(c.tiRatio || '').trim() ? c.tiRatio : nlmt.tiRatio,
+      notes: String(c.notes || '').trim() ? c.notes : nlmt.notes,
+      solarPower: String(c.solarPower || '').trim() ? c.solarPower : nlmt.solarPower,
+      directIndirectType: String(c.directIndirectType || '').trim() ? c.directIndirectType : nlmt.directIndirectType,
+    };
+  });
+}
+
 export function useGoogleSheets(accessToken: string | null) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,12 +141,13 @@ export function useGoogleSheets(accessToken: string | null) {
         let pricingChangeSheetTitle = null;
         let contractSigningSheetTitle = null;
         let stationNamesSheetTitle = null;
+        let nlmtSheetTitle = null;
         for (const s of metaData.sheets) {
           const title = `${s.properties.title}`.toLowerCase();
           if (title.includes('phải thay định kỳ') || title === 'danh sách phải thay định kỳ') {
             periodicSheetTitle = s.properties.title;
           }
-          if (title.includes('ti') && !title.includes('đầu nguồn')) {
+          if (title.includes('ti') && !title.includes('đầu nguồn') && !title.includes('nlmt') && !title.includes('3p')) {
             tiSheetTitle = s.properties.title;
           }
           if (title.includes('đầu nguồn') && !title.includes('ti')) {
@@ -101,6 +164,9 @@ export function useGoogleSheets(accessToken: string | null) {
           }
           if (title.includes('tên trạm') || (title.includes('mã trạm') && title.includes('trạm'))) {
             stationNamesSheetTitle = s.properties.title;
+          }
+          if (title.includes('nlmt') || (title.includes('3p') && title.includes('gt'))) {
+            nlmtSheetTitle = s.properties.title;
           }
           if (s.properties.sheetId === 1131885151) tiSheetTitle = s.properties.title;
           if (s.properties.sheetId === 1880586484) sourcePointsSheetTitle = s.properties.title;
@@ -398,12 +464,30 @@ export function useGoogleSheets(accessToken: string | null) {
           }
         }
 
+        let nlmtMap = new Map<string, NlmtSupplement>();
+        if (nlmtSheetTitle) {
+          try {
+            const nlmtRes = await fetch(
+              `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${encodeURIComponent(nlmtSheetTitle)}!A2:AA`,
+              { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+            if (nlmtRes.ok) {
+              const rawNlmtData = await nlmtRes.json();
+              if (rawNlmtData.values && Array.isArray(rawNlmtData.values)) {
+                nlmtMap = buildNlmtMapFromRows(rawNlmtData.values, false);
+              }
+            }
+          } catch (e) {
+            console.error("Failed to fetch NLMT, 3P GT sheet", e);
+          }
+        }
+
         setStationNames(fetchedStationNames);
         setDefaultContractMap(fetchedContractMap);
         setTiCustomers(fetchedTiData);
         setSourcePoints(fetchedSourcePointsData);
         setTiSourcePoints(fetchedTiSourcePointsData);
-        setCustomers(parsed);
+        setCustomers(enrichCustomersWithNlmt(parsed, nlmtMap));
       } else {
         // Fallback: Try to fetch as Public CSV
         const url1 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20t%E1%BB%95ng`;
@@ -415,9 +499,10 @@ export function useGoogleSheets(accessToken: string | null) {
         const url7 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Danh%20s%C3%A1ch%20ph%E1%BA%A3i%20thay%20%C4%91%E1%BB%8Bnh%20k%E1%BB%B3`;
         const url8 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Danh sách đã ký Hợp đồng lại')}`;
         const url9 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Mã trạm và tên Trạm')}`;
+        const url10 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Danh sách KH NLMT, 3P GT')}`;
 
         try {
-          const [text1, text2, text3, text4, text5, text6, text7, text8, text9] = await Promise.all([
+          const [text1, text2, text3, text4, text5, text6, text7, text8, text9, text10] = await Promise.all([
             fetch(url1).then(r => r.text()),
             fetch(url2).then(r => r.text()),
             fetch(url3).then(r => r.text()).catch(() => ''),
@@ -426,7 +511,8 @@ export function useGoogleSheets(accessToken: string | null) {
             fetch(url6).then(r => r.text()).catch(() => ''),
             fetch(url7).then(r => r.text()).catch(() => ''),
             fetch(url8).then(r => r.text()).catch(() => ''),
-            fetch(url9).then(r => r.text()).catch(() => '')
+            fetch(url9).then(r => r.text()).catch(() => ''),
+            fetch(url10).then(r => r.text()).catch(() => '')
           ]);
 
           let parsedMain: Customer[] = [];
@@ -681,12 +767,26 @@ export function useGoogleSheets(accessToken: string | null) {
             });
           }
 
+          let nlmtMap = new Map<string, NlmtSupplement>();
+          if (text10) {
+            Papa.parse(text10, {
+              header: false,
+              skipEmptyLines: true,
+              complete: (results) => {
+                const data = results.data as string[][];
+                if (data.length > 0) {
+                  nlmtMap = buildNlmtMapFromRows(data, true);
+                }
+              }
+            });
+          }
+
           setStationNames(fetchedStationNames);
           setDefaultContractMap(fetchedContractMap);
           setTiCustomers(fetchedTiData);
           setSourcePoints(fetchedSourcePointsData);
           setTiSourcePoints(fetchedTiSourcePointsData);
-          setCustomers(parsedMain);
+          setCustomers(enrichCustomersWithNlmt(parsedMain, nlmtMap));
           setLoading(false);
 
         } catch (err: any) {
