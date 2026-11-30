@@ -6,7 +6,7 @@ import { Details } from './Details';
 
 export type PricingMode = 'all' | 'changed' | 'unchanged' | 'stations' | 'types' | 'tiRatios' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect';
 
-export function PricingList({ customers, stationNames }: { customers: Customer[]; stationNames?: Record<string, string> }) {
+export function PricingList({ customers, stationNames, sourcePointStationCodes }: { customers: Customer[]; stationNames?: Record<string, string>; sourcePointStationCodes?: Set<string> }) {
   const [viewMode, setViewMode] = useState<PricingMode>('all');
 
   const pricingCustomers = useMemo(() => {
@@ -148,7 +148,7 @@ export function PricingList({ customers, stationNames }: { customers: Customer[]
       </div>
       
       <div className="flex-1 overflow-hidden relative">
-        <Details customers={pricingCustomers} mode={viewMode} isPricingTab={true} stationNames={stationNames} />
+        <Details customers={pricingCustomers} mode={viewMode} isPricingTab={true} stationNames={stationNames} sourcePointStationCodes={sourcePointStationCodes} />
       </div>
     </div>
   );

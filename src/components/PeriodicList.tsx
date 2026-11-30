@@ -7,7 +7,7 @@ import { isTargetYear } from '../utils/dateHelpers';
 
 export type PeriodicMode = 'all' | 'stations' | 'types' | 'tiRatios' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'excludeSpecificPrices' | 'replaced2026';
 
-export function PeriodicList({ customers, stationNames }: { customers: Customer[]; stationNames?: Record<string, string> }) {
+export function PeriodicList({ customers, stationNames, sourcePointStationCodes }: { customers: Customer[]; stationNames?: Record<string, string>; sourcePointStationCodes?: Set<string> }) {
   const [viewMode, setViewMode] = useState<PeriodicMode>('all');
 
   const periodicCustomers = useMemo(() => {
@@ -137,7 +137,7 @@ export function PeriodicList({ customers, stationNames }: { customers: Customer[
       </div>
       
       <div className="flex-1 overflow-hidden relative">
-        <Details customers={activeCustomers} mode={viewMode as any} stationNames={stationNames} />
+        <Details customers={activeCustomers} mode={viewMode as any} stationNames={stationNames} sourcePointStationCodes={sourcePointStationCodes} />
       </div>
     </div>
   );

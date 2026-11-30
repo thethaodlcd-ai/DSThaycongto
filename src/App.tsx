@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import { initAuth, googleSignIn, logout } from './lib/firebase';
 import { useGoogleSheets } from './hooks/useGoogleSheets';
@@ -8,6 +8,7 @@ import { PeriodicList } from './components/PeriodicList';
 import { PricingList } from './components/PricingList';
 import { TIList } from './components/TIList';
 import { SourcePointsList } from './components/SourcePointsList';
+import { extractSourcePointStationCodes } from './utils/sourcePointStations';
 import { LayoutDashboard, List, LogOut, DownloadCloud, Unlock } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -23,6 +24,7 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const { customers, tiCustomers, sourcePoints, tiSourcePoints, stationNames, loading, error, fetchCustomers, importContractFile, resetContractFile, contractFileName } = useGoogleSheets(accessToken);
+  const sourcePointStationCodes = useMemo(() => extractSourcePointStationCodes(sourcePoints), [sourcePoints]);
 
   useEffect(() => {
     // Note: this hook might fail if the dummy firebase config throws error during init Auth.
@@ -281,6 +283,7 @@ export default function App() {
             {activeTab === 'overview' ? (
               <Overview 
                 customers={customers}
+                sourcePointStationCodes={sourcePointStationCodes}
                 onNavigate={(mode, initialCategory) => {
                   setDetailsMode(mode);
                   setDetailsInitialCategory(initialCategory ?? null);
@@ -291,11 +294,11 @@ export default function App() {
                 contractFileName={contractFileName}
               />
             ) : activeTab === 'details' ? (
-              <Details customers={customers} mode={detailsMode} initialCategory={detailsInitialCategory} stationNames={stationNames} />
+              <Details customers={customers} mode={detailsMode} initialCategory={detailsInitialCategory} stationNames={stationNames} sourcePointStationCodes={sourcePointStationCodes} />
             ) : activeTab === 'periodic' ? (
-              <PeriodicList customers={customers} stationNames={stationNames} />
+              <PeriodicList customers={customers} stationNames={stationNames} sourcePointStationCodes={sourcePointStationCodes} />
             ) : activeTab === 'pricing' ? (
-              <PricingList customers={customers} stationNames={stationNames} />
+              <PricingList customers={customers} stationNames={stationNames} sourcePointStationCodes={sourcePointStationCodes} />
             ) : activeTab === 'ti' ? (
               <TIList customers={customers} tiCustomers={tiCustomers} />
             ) : (

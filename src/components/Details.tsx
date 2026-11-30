@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, type ReactNode } from 'react';
 import * as XLSX from 'xlsx';
 import { Customer } from '../types/customer';
 import { ChevronRight, FileSpreadsheet, MapPin, Phone, Zap, MonitorSmartphone, Share, User, Hash, Download } from 'lucide-react';
@@ -15,9 +15,10 @@ interface DetailsProps {
   isPricingTab?: boolean;
   initialCategory?: string | null;
   stationNames?: Record<string, string>;
+  sourcePointStationCodes?: Set<string>;
 }
 
-export function Details({ customers, mode, isPricingTab, initialCategory, stationNames }: DetailsProps) {
+export function Details({ customers, mode, isPricingTab, initialCategory, stationNames, sourcePointStationCodes }: DetailsProps) {
   const [selectedBookCode, setSelectedBookCode] = useState<string | null>(null);
   const [selectedCustomerCode, setSelectedCustomerCode] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -25,8 +26,9 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
   const [stationBookFilter, setStationBookFilter] = useState<string>('all');
   const [mobilePane, setMobilePane] = useState<'categories' | 'list' | 'detail'>('categories');
 
-  const groupedCustomers = useMemo(() => {
+  const { groupedCustomers, stationCodeByGroup } = useMemo(() => {
     const groups: Record<string, Customer[]> = {};
+    const stationCodeMap: Record<string, string> = {};
     const currentCustomers = customers.filter(c => c.status !== 'removed');
 
     if (mode === 'all') {
@@ -134,7 +136,33 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
     } else if (mode === 'phase3Direct') {
       groups['3 Pha Trực Tiếp'] = currentCustomers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('trực tiếp'));
     } else if (mode === 'phase3Indirect') {
-      groups['3 Pha Gián Tiếp'] = currentCustomers.filter(c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('gián tiếp'));
+      const p3Indirect = currentCustomers.filter(
+        c => String(c.phases).includes('3') && String(c.directIndirectType).toLowerCase().includes('gián tiếp')
+      );
+      groups['3 Pha Gián Tiếp'] = p3Indirect;
+
+      if (isPricingTab) {
+        const tiMap = new Map<string, Customer[]>();
+        p3Indirect.forEach(c => {
+          const ratio = String(c.tiRatio || '').trim() || 'Không có tỷ số TI';
+          const list = tiMap.get(ratio) || [];
+          list.push(c);
+          tiMap.set(ratio, list);
+        });
+
+        Array.from(tiMap.entries())
+          .sort(([a], [b]) => {
+            if (a === 'Không có tỷ số TI') return 1;
+            if (b === 'Không có tỷ số TI') return -1;
+            const numA = parseInt(a.split('/')[0], 10);
+            const numB = parseInt(b.split('/')[0], 10);
+            if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
+            return a.localeCompare(b);
+          })
+          .forEach(([ratio, list]) => {
+            groups[`Tỷ số TI: ${ratio}`] = list;
+          });
+      }
     } else if (mode === 'changed') {
       groups['Khách Hàng Đã Thay'] = currentCustomers.filter(c => c.hasPricingChanged);
     } else if (mode === 'unchanged') {
@@ -144,7 +172,7 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
         const p = String(c.priceString).replace(/\s+/g, '').toUpperCase();
         return p !== "BT:100%*KDDV-A;CD:100%*KDDV-A;TD:100%*KDDV-A" && 
                p !== "BT:100%*SXBT-A;CD:100%*SXBT-A;TD:100%*SXBT-A" && 
-               p !== "BT:100%*3007-KDDV-A;CD:100%*5174-KDDV-A;TD:100%*1830-KDDV-A" &&
+               p !== "BT:100%*3007-KDDV-A;CD:100%*5174-KDDV-A;TD:100%*1830-KDDV-A" && 
                p !== "BT:100%*1896-SXBT-A;CD:100%*3474-SXBT-A;TD:100%*1241-SXBT-A";
       });
     } else if (mode === 'contractSigning') {
@@ -177,7 +205,10 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
         const code = String(customer.stationCode || '').trim();
         const stName = code ? stationNames?.[code] : undefined;
         const key = !code ? 'Không có mã trạm' : stName ? `${code}-${stName}` : code;
-        if (!groups[key]) groups[key] = [];
+        if (!groups[key]) {
+          groups[key] = [];
+          if (code) stationCodeMap[key] = code;
+        }
         groups[key].push(customer);
       }
     } else {
@@ -187,12 +218,16 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
         groups[key].push(customer);
       }
     }
-    return groups;
-  }, [customers, mode, stationNames]);
+    return { groupedCustomers: groups, stationCodeByGroup: stationCodeMap };
+  }, [customers, mode, stationNames, isPricingTab]);
 
   const bookCodes = useMemo(
-    () => (mode === 'contractSigning' || mode === 'customersWithPE' ? Object.keys(groupedCustomers) : Object.keys(groupedCustomers).sort()),
-    [groupedCustomers, mode]
+    () => (
+      mode === 'contractSigning' || mode === 'customersWithPE' || (isPricingTab && mode === 'phase3Indirect')
+        ? Object.keys(groupedCustomers)
+        : Object.keys(groupedCustomers).sort()
+    ),
+    [groupedCustomers, mode, isPricingTab]
   );
 
   // Sync initialCategory when navigated from Overview
@@ -235,6 +270,34 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
   }, [mode, selectedBookCode]);
 
   const activeBookCustomers = selectedBookCode ? (groupedCustomers[selectedBookCode] || []) : [];
+
+  const matchedSourceStationCount = useMemo(() => {
+    if (mode !== 'stations' || !sourcePointStationCodes) return 0;
+    return bookCodes.filter(code => {
+      const stCode = stationCodeByGroup[code];
+      return Boolean(stCode && sourcePointStationCodes.has(stCode));
+    }).length;
+  }, [mode, bookCodes, stationCodeByGroup, sourcePointStationCodes]);
+
+  const renderStationLabel = (fullLabel: string, rawCode?: string) => {
+    const isMatched = Boolean(rawCode && sourcePointStationCodes?.has(rawCode));
+    if (!isMatched || !rawCode) return fullLabel;
+    if (fullLabel.startsWith(rawCode)) {
+      return (
+        <>
+          <span className="inline-block bg-yellow-300 text-yellow-950 font-black px-1.5 py-0.5 rounded">
+            {rawCode}
+          </span>
+          <span>{fullLabel.slice(rawCode.length)}</span>
+        </>
+      );
+    }
+    return (
+      <span className="inline-block bg-yellow-300 text-yellow-950 font-black px-1.5 py-0.5 rounded">
+        {fullLabel}
+      </span>
+    );
+  };
 
   const stationBooks = useMemo(() => {
     if (mode !== 'stations') return [];
@@ -447,10 +510,21 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
               <span className="text-[11px] font-bold text-indigo-700">
                 Tổng PE: {(groupedCustomers['Tất cả KH có PE'] || []).length} KH
               </span>
-            ) : mode === 'stations' ? (
-              <span className="text-[11px] font-bold text-slate-600">
-                {bookCodes.length} trạm • {(Object.values(groupedCustomers) as Customer[][]).reduce((sum, list) => sum + list.length, 0)} KH
+            ) : isPricingTab && mode === 'phase3Indirect' ? (
+              <span className="text-[11px] font-bold text-indigo-700">
+                Tổng 3P GT: {(groupedCustomers['3 Pha Gián Tiếp'] || []).length} KH
               </span>
+            ) : mode === 'stations' ? (
+              <div className="space-y-0.5">
+                <span className="text-[11px] font-bold text-slate-600 block">
+                  {bookCodes.length} trạm • {(Object.values(groupedCustomers) as Customer[][]).reduce((sum, list) => sum + list.length, 0)} KH
+                </span>
+                {matchedSourceStationCount > 0 && (
+                  <span className="inline-block text-[10px] font-bold bg-yellow-200 text-yellow-950 px-1.5 py-0.5 rounded">
+                    Điểm đo đầu nguồn: {matchedSourceStationCount} trạm
+                  </span>
+                )}
+              </div>
             ) : (
               <span className="text-[11px] font-bold text-slate-600">
                 Tổng: {(Object.values(groupedCustomers) as Customer[][]).reduce((sum, list) => sum + list.length, 0)} KH
@@ -477,6 +551,8 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
             const stationBookCount = mode === 'stations'
               ? new Set(groupList.map(c => String(c.bookCode || '').trim() || 'Không có mã sổ')).size
               : 0;
+            const rawStationCode = mode === 'stations' ? stationCodeByGroup[code] : undefined;
+            const isSourcePointStation = Boolean(rawStationCode && sourcePointStationCodes?.has(rawStationCode));
 
             return (
               <div
@@ -490,12 +566,12 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
                 className={twMerge(
                   "px-4 py-3 cursor-pointer flex justify-between items-center transition-colors border-b border-slate-50 md:border-none",
                   selectedBookCode === code 
-                     ? "bg-indigo-50 md:border-r-4 border-indigo-600" 
-                     : "hover:bg-slate-50 text-slate-600"
+                     ? (isSourcePointStation ? "bg-yellow-100/90 md:border-r-4 border-yellow-500" : "bg-indigo-50 md:border-r-4 border-indigo-600")
+                     : (isSourcePointStation ? "bg-yellow-50/70 hover:bg-yellow-100/70 text-slate-800" : "hover:bg-slate-50 text-slate-600")
                 )}
               >
                 <span className={selectedBookCode === code ? "font-bold text-indigo-700 text-sm" : "font-medium text-sm"}>
-                  {code}
+                  {mode === 'stations' ? renderStationLabel(code, rawStationCode) : code}
                 </span>
                 <div className="flex flex-col items-end shrink-0 ml-2">
                   <span className={twMerge(
@@ -542,7 +618,9 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
               <ChevronRight className="w-5 h-5 rotate-180" />
             </button>
             <h2 className="text-sm flex-1 font-bold text-slate-800 truncate pr-2" title={String(selectedBookCode)}>
-              {selectedBookCode}
+              {mode === 'stations' && selectedBookCode
+                ? renderStationLabel(selectedBookCode, stationCodeByGroup[selectedBookCode])
+                : selectedBookCode}
               {mode === 'notesAndSolar' && activeBookCustomers && (
                 <span className="text-xs text-indigo-600 font-bold ml-2 bg-indigo-50 px-2 py-0.5 rounded-full inline-block">
                   Tổng: {activeBookCustomers.reduce((sum, c) => sum + (isNaN(parseFloat(c.solarPower?.replace(',', '.') || '0')) ? 0 : parseFloat(c.solarPower?.replace(',', '.') || '0')), 0).toLocaleString('vi-VN')} kWp
@@ -729,6 +807,11 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
                     {customer.isReplaced && <span className="text-[8px] px-1.5 py-0.5 rounded bg-red-100 text-red-600 font-bold uppercase truncate max-w-[80px]">Có Đổi</span>}
                     {customer.hasPricingChanged && !customer.isReplaced && <span className="text-[8px] px-1.5 py-0.5 rounded bg-red-100 text-red-600 font-bold uppercase truncate max-w-[80px]">Đã Thay</span>}
                     {isPricingTab && !customer.hasPricingChanged && <span className="text-[8px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-bold uppercase truncate max-w-[80px]">Chưa Thay</span>}
+                    {isPricingTab && mode === 'phase3Indirect' && (
+                      <span className="text-[8px] px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 font-mono font-bold uppercase">
+                        TI: {customer.tiRatio || '-'}
+                      </span>
+                    )}
                     {mode === 'contractSigning' && (
                       customer.contractSigning?.isSigned ? (
                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold uppercase">
@@ -844,11 +927,15 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
                   <div className="mt-2 bg-slate-50 p-4 rounded-xl border border-slate-100 space-y-2">
                     <DetailRow
                       label="Mã trạm"
-                      value={
-                        selectedCustomer.stationCode && stationNames?.[String(selectedCustomer.stationCode).trim()]
-                          ? `${selectedCustomer.stationCode}-${stationNames[String(selectedCustomer.stationCode).trim()]}`
-                          : selectedCustomer.stationCode
-                      }
+                      value={(() => {
+                        const rawStCode = String(selectedCustomer.stationCode || '').trim();
+                        const stName = rawStCode ? stationNames?.[rawStCode] : undefined;
+                        const label = rawStCode && stName ? `${rawStCode}-${stName}` : selectedCustomer.stationCode;
+                        if (rawStCode && sourcePointStationCodes?.has(rawStCode)) {
+                          return renderStationLabel(label, rawStCode);
+                        }
+                        return label;
+                      })()}
                     />
                     <DetailRow label="Số trụ" value={selectedCustomer.poleNumber} />
                     <DetailRow label="Khu vực" value={[selectedCustomer.areaCode, selectedCustomer.areaNumber].filter(Boolean).join(" - ")} />
@@ -946,7 +1033,7 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
   );
 }
 
-function DetailRow({ label, value, mono = false, change }: { label: string, value: string, mono?: boolean, change?: { old: string, new: string } }) {
+function DetailRow({ label, value, mono = false, change }: { label: string, value: string | ReactNode, mono?: boolean, change?: { old: string, new: string } }) {
   if (change) {
     return (
       <div className="flex justify-between items-center text-red-500 bg-red-50/50 -mx-1 px-1 rounded">

@@ -15,44 +15,88 @@ export function SourcePointsList({ sourcePoints, tiSourcePoints = [] }: SourcePo
   const [viewMode, setViewMode] = useState<ViewMode>('all');
 
   const mergedData = useMemo(() => {
-    return sourcePoints.map(row => {
-      const getVal = (keys: string[]) => {
-        const key = Object.keys(row).find(k => keys.some(search => k.includes(search)));
-        return key ? String(row[key]).trim() : '';
-      };
-      
-      const maDdo = getVal(['mã điểm đo', 'ma_ddo']);
-      
-      // Match TIs
-      const matchingTIs = tiSourcePoints.filter(ti => {
-        const tiMaDdoKey = Object.keys(ti).find(k => k.includes('mã điển đo') || k.includes('mã điểm đo') || k.includes('ma_ddo'));
-        return tiMaDdoKey && String(ti[tiMaDdoKey]).trim() === maDdo;
-      });
-      // Sort by device number just to be consistent, or just take up to 3
-      const getTiVal = (ti: any, keys: string[]) => {
-        const key = Object.keys(ti).find(k => keys.some(search => k.includes(search)));
-        return key ? String(ti[key]).trim() : '';
-      };
+    const getRowVal = (obj: Record<string, any>, keys: string[]) => {
+      const objKeys = Object.keys(obj);
+      const exactKey = objKeys.find(k => keys.includes(k));
+      if (exactKey) return String(obj[exactKey] ?? '').trim();
+      const partialKey = objKeys.find(k => keys.some(search => k.includes(search)));
+      return partialKey ? String(obj[partialKey] ?? '').trim() : '';
+    };
+
+    const getVhCong = (row: Record<string, any>) =>
+      getRowVal(row, ['vh_cong', 'vận hành cổng', 'loại']).toUpperCase();
+
+    const hasDtOrTiFlag = sourcePoints.some(row => {
+      const vh = getVhCong(row);
+      return vh === 'DT' || vh === 'TI';
+    });
+
+    const meterRows = hasDtOrTiFlag
+      ? sourcePoints.filter(row => getVhCong(row) === 'DT')
+      : sourcePoints;
+
+    // Group TI rows by MA_DDO from Sheet "Công tơ đầu nguồn" (VH_CONG = TI) and Sheet "TI đầu nguồn"
+    const tiByDdo = new Map<string, any[]>();
+    const seenTiKeysByDdo = new Map<string, Set<string>>();
+
+    const addTiRow = (tiRow: Record<string, any>) => {
+      const maDdo = getRowVal(tiRow, ['ma_ddo', 'mã điểm đo', 'mã điển đo']).toUpperCase();
+      if (!maDdo) return;
+
+      const soTbi = getRowVal(tiRow, ['so_tbi', 'số thiết bị', 'số thiếp bị', 'số tb']);
+      const hanKdinh = getRowVal(tiRow, ['han_kdinh', 'hạn kiểm định', 'hạn kđ']);
+      const dedupeKey = soTbi ? `${soTbi}|${hanKdinh}` : JSON.stringify(tiRow);
+
+      let seenSet = seenTiKeysByDdo.get(maDdo);
+      if (!seenSet) {
+        seenSet = new Set<string>();
+        seenTiKeysByDdo.set(maDdo, seenSet);
+      }
+      if (seenSet.has(dedupeKey)) return;
+      seenSet.add(dedupeKey);
+
+      const list = tiByDdo.get(maDdo) || [];
+      list.push(tiRow);
+      tiByDdo.set(maDdo, list);
+    };
+
+    if (hasDtOrTiFlag) {
+      sourcePoints
+        .filter(row => getVhCong(row) === 'TI')
+        .forEach(addTiRow);
+    }
+    tiSourcePoints.forEach(addTiRow);
+
+    return meterRows.map(row => {
+      const maDdo = getRowVal(row, ['ma_ddo', 'mã điểm đo']);
+      const maDdoNorm = maDdo.toUpperCase();
+      const matchingTIs = maDdoNorm ? (tiByDdo.get(maDdoNorm) || []) : [];
 
       const tiDevices = ['', '', ''];
       const tiExpiries = ['', '', ''];
       let cloaiTi = '';
 
       matchingTIs.slice(0, 3).forEach((ti, idx) => {
-        tiDevices[idx] = getTiVal(ti, ['số thiết bị', 'so_tbi', 'số thiếp bị']);
-        tiExpiries[idx] = getTiVal(ti, ['hạn kiểm định', 'han_kdinh', 'hạn kđ']);
+        tiDevices[idx] = getRowVal(ti, ['so_tbi', 'số thiết bị', 'số thiếp bị', 'số tb']);
+        tiExpiries[idx] = getRowVal(ti, ['han_kdinh', 'hạn kiểm định', 'hạn kđ']);
         if (!cloaiTi) {
-          cloaiTi = getTiVal(ti, ['mã chủng loại', 'ma_cloai']);
+          const explicitTiCloai = getRowVal(ti, ['ma_cloai', 'mã chủng loại', 'mã cl']);
+          const tiMaTbi = getRowVal(ti, ['ma_tbi', 'mã thiết bị']);
+          cloaiTi = explicitTiCloai || (tiMaTbi ? tiMaTbi.slice(0, 3) : '');
         }
       });
 
+      const explicitCloai = getRowVal(row, ['ma_cloai', 'mã chủng loại', 'mã cl']);
+      const maTbi = getRowVal(row, ['ma_tbi', 'mã thiết bị']);
+      const maCloai = explicitCloai || (maTbi ? maTbi.slice(0, 3) : '');
+
       return {
-        dchiDdo: getVal(['địa chỉ điểm đo', 'dchi_ddo', 'địa chỉ']),
-        maTram: getVal(['mã trạm', 'ma_tram']),
+        dchiDdo: getRowVal(row, ['dchi_ddo', 'địa chỉ điểm đo', 'ten_ddo', 'tên điểm đo', 'địa chỉ']),
+        maTram: getRowVal(row, ['ma_tram', 'mã trạm']),
         maDdo,
-        soTbi: getVal(['số thiết bị', 'so_tbi', 'số tb']),
-        maCloai: getVal(['mã chủng loại', 'ma_cloai', 'mã cl']),
-        hanKdinh: getVal(['hạn kiểm định', 'han_kdinh', 'hạn kđ']),
+        soTbi: getRowVal(row, ['so_tbi', 'số thiết bị', 'số tb']),
+        maCloai,
+        hanKdinh: getRowVal(row, ['han_kdinh', 'hạn kiểm định', 'hạn kđ']),
         tiDevices,
         tiExpiries,
         cloaiTi

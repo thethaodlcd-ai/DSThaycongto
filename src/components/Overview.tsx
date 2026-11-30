@@ -7,6 +7,7 @@ import { classifyCustomerType, CustomerTypeLabel, isShbtCustomer, MAIN_CUSTOMER_
 
 interface OverviewProps {
   customers: Customer[];
+  sourcePointStationCodes?: Set<string>;
   onNavigate: (
     mode: 'all' | 'books' | 'stations' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'periodic2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'contractSigning',
     initialCategory?: string
@@ -16,7 +17,7 @@ interface OverviewProps {
   contractFileName?: string | null;
 }
 
-export function Overview({ customers, onNavigate, onImportContractFile, onResetContractFile, contractFileName }: OverviewProps) {
+export function Overview({ customers, sourcePointStationCodes, onNavigate, onImportContractFile, onResetContractFile, contractFileName }: OverviewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
@@ -41,7 +42,10 @@ export function Overview({ customers, onNavigate, onImportContractFile, onResetC
     const currentCustomers = customers.filter(c => c.status !== 'removed');
     
     const uniqueBooks = new Set(currentCustomers.map(c => c.bookCode).filter(Boolean));
-    const uniqueStations = new Set(currentCustomers.map(c => c.stationCode).filter(Boolean));
+    const uniqueStations = new Set(currentCustomers.map(c => String(c.stationCode || '').trim()).filter(Boolean));
+    const matchedSourceStationsCount = sourcePointStationCodes
+      ? Array.from(uniqueStations).filter(st => sourcePointStationCodes.has(st)).length
+      : 0;
     const uniqueTypes = new Set(currentCustomers.map(c => c.typeCode).filter(Boolean));
     const uniqueTiRatios = new Set(currentCustomers.map(c => c.tiRatio).filter(Boolean));
     
@@ -137,6 +141,7 @@ export function Overview({ customers, onNavigate, onImportContractFile, onResetC
       totalCustomers: currentCustomers.length,
       totalBooks: uniqueBooks.size,
       totalStations: uniqueStations.size,
+      matchedSourceStationsCount,
       totalTypes: uniqueTypes.size,
       totalTiRatios: uniqueTiRatios.size,
       notesAndSolarCount,
@@ -169,7 +174,7 @@ export function Overview({ customers, onNavigate, onImportContractFile, onResetC
       pb1508UnsignedNonShbt: pb1508UnsignedNonShbtList.length,
       pb1508ReasonCounts,
     };
-  }, [customers]);
+  }, [customers, sourcePointStationCodes]);
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50 p-8">
@@ -196,6 +201,7 @@ export function Overview({ customers, onNavigate, onImportContractFile, onResetC
             icon={Building2}
             title="Số lượng trạm"
             value={stats.totalStations}
+            subtitle={stats.matchedSourceStationsCount > 0 ? `Có điểm đo đầu nguồn: ${stats.matchedSourceStationsCount} trạm` : undefined}
             onClick={() => onNavigate('stations')}
           />
           <StatCard
