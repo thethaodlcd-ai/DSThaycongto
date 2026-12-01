@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Customer } from '../types/customer';
 import { Users, Book, Building2, AlertTriangle, Zap, Activity, Box, GitCompare, FileText, Settings2, CalendarClock, FileEdit, Trash2, PlusCircle, Shapes, FileCheck2, Upload, Download, RotateCcw } from 'lucide-react';
 import { isExpiringSoonOrOverdue, isTargetYear } from '../utils/dateHelpers';
-import { exportContractSigningToExcel, isPB1508Customer } from '../utils/contractSigningUtils';
+import { exportContractSigningToExcel, isPB1508Customer, summarizeContractAssignees } from '../utils/contractSigningUtils';
 import { classifyCustomerType, CustomerTypeLabel, isShbtCustomer, MAIN_CUSTOMER_TYPE_LABELS } from '../utils/customerClassification';
 
 interface OverviewProps {
@@ -15,12 +15,27 @@ interface OverviewProps {
   onImportContractFile?: (file: File) => Promise<void>;
   onResetContractFile?: () => void;
   contractFileName?: string | null;
+  onImportAssigneeFile?: (file: File) => Promise<void>;
+  onResetAssigneeFile?: () => void;
+  assigneeFileName?: string | null;
 }
 
-export function Overview({ customers, sourcePointStationCodes, onNavigate, onImportContractFile, onResetContractFile, contractFileName }: OverviewProps) {
+export function Overview({
+  customers,
+  sourcePointStationCodes,
+  onNavigate,
+  onImportContractFile,
+  onResetContractFile,
+  contractFileName,
+  onImportAssigneeFile,
+  onResetAssigneeFile,
+  assigneeFileName,
+}: OverviewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const assigneeFileInputRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [isImportingAssignee, setIsImportingAssignee] = useState(false);
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -35,6 +50,22 @@ export function Overview({ customers, sourcePointStationCodes, onNavigate, onImp
       setImportError(err?.message || 'Không thể đọc file Excel hợp đồng.');
     } finally {
       setIsImporting(false);
+    }
+  };
+
+  const handleAssigneeFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportAssigneeFile) return;
+
+    setImportError(null);
+    setIsImportingAssignee(true);
+    try {
+      await onImportAssigneeFile(file);
+    } catch (err: any) {
+      setImportError(err?.message || 'Không thể đọc file Excel Giao lấy giấy tờ.');
+    } finally {
+      setIsImportingAssignee(false);
     }
   };
 
@@ -136,6 +167,7 @@ export function Overview({ customers, sourcePointStationCodes, onNavigate, onImp
       pb1508ReasonMap.set(reason, (pb1508ReasonMap.get(reason) || 0) + 1);
     });
     const pb1508ReasonCounts = Array.from(pb1508ReasonMap.entries()).sort((a, b) => b[1] - a[1]);
+    const pb1508AssigneeStats = summarizeContractAssignees(pb1508Customers);
 
     return {
       totalCustomers: currentCustomers.length,
@@ -173,6 +205,7 @@ export function Overview({ customers, sourcePointStationCodes, onNavigate, onImp
       pb1508UnsignedShbt: pb1508UnsignedShbtList.length,
       pb1508UnsignedNonShbt: pb1508UnsignedNonShbtList.length,
       pb1508ReasonCounts,
+      pb1508AssigneeStats,
     };
   }, [customers, sourcePointStationCodes]);
 
@@ -395,11 +428,14 @@ export function Overview({ customers, sourcePointStationCodes, onNavigate, onImp
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-lg font-black text-slate-900">KÝ HỢP ĐỒNG (Chỉ lấy mã PB1508)</h3>
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    {contractFileName ? `File: ${contractFileName}` : 'Google Sheet: Danh sách đã ký Hợp đồng lại'}
+                    {contractFileName ? `HĐ: ${contractFileName}` : 'Google Sheet: Danh sách đã ký Hợp đồng lại'}
+                  </span>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">
+                    {assigneeFileName ? `Giao giấy: ${assigneeFileName}` : 'Giao lấy giấy tờ (Cột M)'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-1 font-medium">
-                  Đối chiếu danh sách đã ký Hợp đồng lại với Danh sách tổng (lọc chính xác khách hàng có mã PB1508).
+                  Đối chiếu danh sách đã ký Hợp đồng lại với Danh sách tổng (lọc chính xác khách hàng có mã PB1508) và phân bổ người giao (cột M).
                 </p>
               </div>
             </div>
@@ -412,6 +448,13 @@ export function Overview({ customers, sourcePointStationCodes, onNavigate, onImp
                 onChange={handleFileChange}
                 className="hidden"
               />
+              <input
+                ref={assigneeFileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleAssigneeFileChange}
+                className="hidden"
+              />
               {onImportContractFile && (
                 <button
                   type="button"
@@ -420,7 +463,7 @@ export function Overview({ customers, sourcePointStationCodes, onNavigate, onImp
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors disabled:opacity-50"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  {isImporting ? 'Đang nạp...' : 'Nạp File Excel'}
+                  {isImporting ? 'Đang nạp...' : 'Nạp File HĐ'}
                 </button>
               )}
               {contractFileName && onResetContractFile && (
@@ -433,7 +476,31 @@ export function Overview({ customers, sourcePointStationCodes, onNavigate, onImp
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-colors"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Mặc định
+                  HĐ mặc định
+                </button>
+              )}
+              {onImportAssigneeFile && (
+                <button
+                  type="button"
+                  onClick={() => assigneeFileInputRef.current?.click()}
+                  disabled={isImportingAssignee}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 transition-colors disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {isImportingAssignee ? 'Đang nạp...' : 'Nạp File Giao giấy tờ'}
+                </button>
+              )}
+              {assigneeFileName && onResetAssigneeFile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportError(null);
+                    onResetAssigneeFile();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Giao mặc định
                 </button>
               )}
               <button
@@ -553,6 +620,67 @@ export function Overview({ customers, sourcePointStationCodes, onNavigate, onImp
               </button>
             </div>
           </div>
+
+          {/* Chi tiết nhóm chưa ký theo người được giao (Giao lấy giấy tờ - Cột M) */}
+          {stats.pb1508AssigneeStats.some(item => item.unsignedCount > 0) && (
+            <div className="pt-3 border-t border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Theo dõi khách hàng chưa ký theo người được giao (Giao lấy giấy tờ - Cột M)
+                </h4>
+                <span className="text-[11px] font-semibold text-amber-700">
+                  Tổng chưa ký: {stats.pb1508Unsigned} KH
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {stats.pb1508AssigneeStats
+                  .filter(item => item.unsignedCount > 0)
+                  .map(item => {
+                    const pctSigned = item.totalAssigned > 0 ? Math.round((item.signedCount / item.totalAssigned) * 100) : 0;
+                    return (
+                      <button
+                        key={item.assignee}
+                        type="button"
+                        onClick={() => onNavigate('contractSigning', `Chưa ký - Người giao: ${item.assignee}`)}
+                        className="text-left p-4 rounded-xl bg-amber-50/40 hover:bg-amber-50 border border-amber-200/80 hover:border-amber-400 hover:shadow-sm transition-all space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 truncate" title={item.assignee}>
+                              {item.assignee}
+                            </p>
+                            <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                              {item.isUnassigned
+                                ? 'Chưa có tên ở cột M'
+                                : `Đã ký: ${item.signedCount}/${item.totalAssigned} (${pctSigned}%)`}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="text-xl font-black text-amber-800">{item.unsignedCount}</span>
+                            <span className="block text-[9px] font-bold uppercase text-amber-600">Chưa ký</span>
+                          </div>
+                        </div>
+
+                        {!item.isUnassigned && item.totalAssigned > 0 && (
+                          <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-500 rounded-full"
+                              style={{ width: `${Math.min(100, pctSigned)}%` }}
+                            />
+                          </div>
+                        )}
+
+                        <p className="text-[10px] font-semibold text-slate-600">
+                          SHBT: <span className="text-sky-700 font-bold">{item.unsignedShbtCount}</span>
+                          {' • '}
+                          Ngoài SH: <span className="text-violet-700 font-bold">{item.unsignedNonShbtCount}</span>
+                        </p>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
           {/* Chi tiết nhóm đã ký theo lý do (MA_LDO) */}
           {stats.pb1508ReasonCounts.length > 0 && (

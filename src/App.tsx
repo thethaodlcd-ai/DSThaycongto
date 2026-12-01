@@ -23,7 +23,7 @@ export default function App() {
   const [detailsInitialCategory, setDetailsInitialCategory] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const { customers, tiCustomers, sourcePoints, tiSourcePoints, stationNames, loading, error, fetchCustomers, importContractFile, resetContractFile, contractFileName } = useGoogleSheets(accessToken);
+  const { customers, tiCustomers, sourcePoints, tiSourcePoints, stationNames, loading, error, fetchCustomers, importContractFile, resetContractFile, contractFileName, importAssigneeFile, resetAssigneeFile, assigneeFileName } = useGoogleSheets(accessToken);
   const sourcePointStationCodes = useMemo(() => extractSourcePointStationCodes(sourcePoints), [sourcePoints]);
 
   useEffect(() => {
@@ -292,6 +292,9 @@ export default function App() {
                 onImportContractFile={importContractFile}
                 onResetContractFile={resetContractFile}
                 contractFileName={contractFileName}
+                onImportAssigneeFile={importAssigneeFile}
+                onResetAssigneeFile={resetAssigneeFile}
+                assigneeFileName={assigneeFileName}
               />
             ) : activeTab === 'details' ? (
               <Details customers={customers} mode={detailsMode} initialCategory={detailsInitialCategory} stationNames={stationNames} sourcePointStationCodes={sourcePointStationCodes} />

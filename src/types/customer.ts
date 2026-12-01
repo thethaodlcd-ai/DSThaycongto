@@ -47,6 +47,7 @@ export interface Customer {
   hasPricingChanged?: boolean; // Khách Hàng Đã Thay (Biểu giá)
   isInPricingSheet?: boolean; // Co mat trong Danh Sách Thay Đổi Biểu Giá
   contractSigning?: ContractSigningInfo;
+  contractAssignee?: string; // Họ tên người được giao từ sheet/file Giao lấy giấy tờ (cột M)
   
   // Aliases for compatibility
   address?: string;

@@ -4,7 +4,7 @@ import { Customer } from '../types/customer';
 import { ChevronRight, FileSpreadsheet, MapPin, Phone, Zap, MonitorSmartphone, Share, User, Hash, Download } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { isExpiringSoonOrOverdue, isTargetYear } from '../utils/dateHelpers';
-import { exportContractSigningToExcel, isPB1508Customer } from '../utils/contractSigningUtils';
+import { exportContractSigningToExcel, isPB1508Customer, summarizeContractAssignees, UNASSIGNED_LABEL } from '../utils/contractSigningUtils';
 import { classifyCustomerType, isShbtCustomer, MAIN_CUSTOMER_TYPE_LABELS } from '../utils/customerClassification';
 
 import { FieldWorkSection } from './FieldWorkSection';
@@ -184,6 +184,15 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
       groups['Chưa ký HĐ lại'] = unsigned;
       groups['Chưa ký - Sinh hoạt (SHBT)'] = unsigned.filter(isShbtCustomer);
       groups['Chưa ký - Ngoài sinh hoạt'] = unsigned.filter(c => !isShbtCustomer(c));
+
+      const assigneeStats = summarizeContractAssignees(pb1508);
+      assigneeStats.forEach(item => {
+        if (item.unsignedCount > 0) {
+          groups[`Chưa ký - Người giao: ${item.assignee}`] = unsigned.filter(
+            c => (String(c.contractAssignee || '').trim() || UNASSIGNED_LABEL) === item.assignee
+          );
+        }
+      });
 
       const reasonMap = new Map<string, Customer[]>();
       signed.forEach(c => {
@@ -381,6 +390,7 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
         baseRow["Nhóm khách hàng"] = isShbtCustomer(c) ? "Sinh hoạt (SHBT)" : "Ngoài sinh hoạt";
         baseRow["Loại khách hàng"] = classifyCustomerType(c.priceString);
         baseRow["Trạng thái ký HĐ lại"] = c.contractSigning?.isSigned ? "Đã ký Hợp đồng lại" : "Chưa ký Hợp đồng lại";
+        baseRow["Người được giao (Cột M)"] = c.contractAssignee || "";
         baseRow["Mã lý do (MA_LDO)"] = c.contractSigning?.maLdo || "";
         baseRow["Mã HĐ mới"] = c.contractSigning?.maHdongMoi || "";
         baseRow["Mã HĐ thanh lý"] = c.contractSigning?.maHdongTly || "";
@@ -521,7 +531,7 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
                 </span>
                 {matchedSourceStationCount > 0 && (
                   <span className="inline-block text-[10px] font-bold bg-yellow-200 text-yellow-950 px-1.5 py-0.5 rounded">
-                    Điểm đo đầu nguồn: {matchedSourceStationCount} trạm
+                    Trạm Công Cộng: {matchedSourceStationCount} trạm
                   </span>
                 )}
               </div>
@@ -848,6 +858,9 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
                           {isShbtCustomer(customer) ? 'Sinh hoạt (SHBT)' : 'Ngoài sinh hoạt'}
                         </span>
                         <span className="text-slate-400">• {classifyCustomerType(customer.priceString)}</span>
+                        <span className="text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+                          Giao: {customer.contractAssignee || UNASSIGNED_LABEL}
+                        </span>
                       </>
                     )}
                   </div>
@@ -996,6 +1009,10 @@ export function Details({ customers, mode, isPricingTab, initialCategory, statio
                   <DetailRow
                     label="Loại khách hàng"
                     value={classifyCustomerType(selectedCustomer.priceString)}
+                  />
+                  <DetailRow
+                    label="Người được giao (Cột M)"
+                    value={selectedCustomer.contractAssignee || UNASSIGNED_LABEL}
                   />
                   {selectedCustomer.contractSigning?.isSigned && (
                     <>

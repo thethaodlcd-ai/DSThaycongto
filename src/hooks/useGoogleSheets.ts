@@ -2,8 +2,10 @@ import { useState, useCallback, useMemo } from 'react';
 import { ContractSigningInfo, Customer, parseCustomerData } from '../types/customer';
 import Papa from 'papaparse';
 import {
+  buildContractAssigneeMapFromMatrix,
   buildContractSigningMapFromMatrix,
   isPB1508Customer,
+  parseContractAssigneeExcelFile,
   parseContractSigningExcelFile,
 } from '../utils/contractSigningUtils';
 
@@ -111,6 +113,9 @@ export function useGoogleSheets(accessToken: string | null) {
   const [defaultContractMap, setDefaultContractMap] = useState<Map<string, ContractSigningInfo>>(new Map());
   const [uploadedContractMap, setUploadedContractMap] = useState<Map<string, ContractSigningInfo> | null>(null);
   const [contractFileName, setContractFileName] = useState<string | null>(null);
+  const [defaultAssigneeMap, setDefaultAssigneeMap] = useState<Map<string, string>>(new Map());
+  const [uploadedAssigneeMap, setUploadedAssigneeMap] = useState<Map<string, string> | null>(null);
+  const [assigneeFileName, setAssigneeFileName] = useState<string | null>(null);
 
   const fetchCustomers = useCallback(async () => {
     setLoading(true);
@@ -142,6 +147,7 @@ export function useGoogleSheets(accessToken: string | null) {
         let contractSigningSheetTitle = null;
         let stationNamesSheetTitle = null;
         let nlmtSheetTitle = null;
+        let assigneeSheetTitle = null;
         for (const s of metaData.sheets) {
           const title = `${s.properties.title}`.toLowerCase();
           if (title.includes('phải thay định kỳ') || title === 'danh sách phải thay định kỳ') {
@@ -167,6 +173,9 @@ export function useGoogleSheets(accessToken: string | null) {
           }
           if (title.includes('nlmt') || (title.includes('3p') && title.includes('gt'))) {
             nlmtSheetTitle = s.properties.title;
+          }
+          if (title.includes('giao lấy giấy') || title.includes('giao lay giay') || title.includes('giao giấy')) {
+            assigneeSheetTitle = s.properties.title;
           }
           if (s.properties.sheetId === 1131885151) tiSheetTitle = s.properties.title;
           if (s.properties.sheetId === 1880586484) sourcePointsSheetTitle = s.properties.title;
@@ -482,8 +491,27 @@ export function useGoogleSheets(accessToken: string | null) {
           }
         }
 
+        let fetchedAssigneeMap = new Map<string, string>();
+        if (assigneeSheetTitle) {
+          try {
+            const asgRes = await fetch(
+              `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${encodeURIComponent(assigneeSheetTitle)}!A1:P`,
+              { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+            if (asgRes.ok) {
+              const rawAsgData = await asgRes.json();
+              if (rawAsgData.values && Array.isArray(rawAsgData.values)) {
+                fetchedAssigneeMap = buildContractAssigneeMapFromMatrix(rawAsgData.values);
+              }
+            }
+          } catch (e) {
+            console.error("Failed to fetch Giao lấy giấy tờ sheet", e);
+          }
+        }
+
         setStationNames(fetchedStationNames);
         setDefaultContractMap(fetchedContractMap);
+        setDefaultAssigneeMap(fetchedAssigneeMap);
         setTiCustomers(fetchedTiData);
         setSourcePoints(fetchedSourcePointsData);
         setTiSourcePoints(fetchedTiSourcePointsData);
@@ -500,9 +528,10 @@ export function useGoogleSheets(accessToken: string | null) {
         const url8 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Danh sách đã ký Hợp đồng lại')}`;
         const url9 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Mã trạm và tên Trạm')}`;
         const url10 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Danh sách KH NLMT, 3P GT')}`;
+        const url11 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Giao lấy giấy tở')}`;
 
         try {
-          const [text1, text2, text3, text4, text5, text6, text7, text8, text9, text10] = await Promise.all([
+          const [text1, text2, text3, text4, text5, text6, text7, text8, text9, text10, text11] = await Promise.all([
             fetch(url1).then(r => r.text()),
             fetch(url2).then(r => r.text()),
             fetch(url3).then(r => r.text()).catch(() => ''),
@@ -512,7 +541,8 @@ export function useGoogleSheets(accessToken: string | null) {
             fetch(url7).then(r => r.text()).catch(() => ''),
             fetch(url8).then(r => r.text()).catch(() => ''),
             fetch(url9).then(r => r.text()).catch(() => ''),
-            fetch(url10).then(r => r.text()).catch(() => '')
+            fetch(url10).then(r => r.text()).catch(() => ''),
+            fetch(url11).then(r => r.text()).catch(() => '')
           ]);
 
           let parsedMain: Customer[] = [];
@@ -781,8 +811,23 @@ export function useGoogleSheets(accessToken: string | null) {
             });
           }
 
+          let fetchedAssigneeMap = new Map<string, string>();
+          if (text11) {
+            Papa.parse(text11, {
+              header: false,
+              skipEmptyLines: true,
+              complete: (results) => {
+                const data = results.data as string[][];
+                if (data.length > 0) {
+                  fetchedAssigneeMap = buildContractAssigneeMapFromMatrix(data);
+                }
+              }
+            });
+          }
+
           setStationNames(fetchedStationNames);
           setDefaultContractMap(fetchedContractMap);
+          setDefaultAssigneeMap(fetchedAssigneeMap);
           setTiCustomers(fetchedTiData);
           setSourcePoints(fetchedSourcePointsData);
           setTiSourcePoints(fetchedTiSourcePointsData);
@@ -816,16 +861,29 @@ export function useGoogleSheets(accessToken: string | null) {
     setContractFileName(null);
   }, []);
 
+  const importAssigneeFile = useCallback(async (file: File) => {
+    const parsedMap = await parseContractAssigneeExcelFile(file);
+    setUploadedAssigneeMap(parsedMap);
+    setAssigneeFileName(file.name);
+  }, []);
+
+  const resetAssigneeFile = useCallback(() => {
+    setUploadedAssigneeMap(null);
+    setAssigneeFileName(null);
+  }, []);
+
   const enrichedCustomers = useMemo(() => {
     const activeContractMap = uploadedContractMap ?? defaultContractMap;
+    const activeAssigneeMap = uploadedAssigneeMap ?? defaultAssigneeMap;
     return customers.map(c => {
       if (!isPB1508Customer(c)) return c;
       const code = String(c.customerCode || '').trim().toUpperCase();
       const contractSigning = activeContractMap.get(code);
-      if (!contractSigning) return c;
-      return { ...c, contractSigning };
+      const contractAssignee = activeAssigneeMap.get(code);
+      if (!contractSigning && !contractAssignee) return c;
+      return { ...c, contractSigning, contractAssignee };
     });
-  }, [customers, defaultContractMap, uploadedContractMap]);
+  }, [customers, defaultContractMap, uploadedContractMap, defaultAssigneeMap, uploadedAssigneeMap]);
 
   return {
     customers: enrichedCustomers,
@@ -839,5 +897,8 @@ export function useGoogleSheets(accessToken: string | null) {
     importContractFile,
     resetContractFile,
     contractFileName,
+    importAssigneeFile,
+    resetAssigneeFile,
+    assigneeFileName,
   };
 }
