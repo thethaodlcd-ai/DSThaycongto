@@ -1,6 +1,6 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { Camera, MapPin, Hash, Trash2, Tag, Crosshair, CheckCircle2, AlertCircle, X, Upload, RefreshCw } from 'lucide-react';
-import { useFieldData, compressImage, captureVideoFrame } from '../hooks/useFieldData';
+import { Camera, MapPin, Hash, Trash2, Tag, Crosshair, CheckCircle2, AlertCircle, X, Upload, RefreshCw, Download } from 'lucide-react';
+import { useFieldData, compressImage, captureVideoFrame, ImageData as FieldImage } from '../hooks/useFieldData';
 import { twMerge } from 'tailwind-merge';
 
 interface FeedbackState {
@@ -18,6 +18,7 @@ export function FieldWorkSection({ customerCode }: { customerCode: string }) {
   const uploadTypeRef = useRef<'general' | 'meter'>('general');
   const [isGettingLocation, setIsGettingLocation] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
   // Live camera modal state
@@ -314,6 +315,121 @@ export function FieldWorkSection({ customerCode }: { customerCode: string }) {
     }
   };
 
+  const imageToBlobAndExt = async (url: string): Promise<{ blob: Blob; ext: string }> => {
+    const extFromMime = (mime: string) => {
+      const m = mime.toLowerCase();
+      if (m.includes('png')) return 'png';
+      if (m.includes('webp')) return 'webp';
+      return 'jpg';
+    };
+
+    if (url.startsWith('data:')) {
+      const commaIdx = url.indexOf(',');
+      if (commaIdx === -1) {
+        throw new Error('Dữ liệu hình ảnh không hợp lệ.');
+      }
+      const header = url.slice(0, commaIdx);
+      const body = url.slice(commaIdx + 1);
+      const mime = header.match(/data:([^;,]+)/)?.[1] || 'image/jpeg';
+
+      if (header.includes(';base64')) {
+        const binaryStr = atob(body);
+        const bytes = new Uint8Array(binaryStr.length);
+        for (let i = 0; i < binaryStr.length; i++) {
+          bytes[i] = binaryStr.charCodeAt(i);
+        }
+        return { blob: new Blob([bytes], { type: mime }), ext: extFromMime(mime) };
+      }
+
+      const decoded = decodeURIComponent(body);
+      return { blob: new Blob([decoded], { type: mime }), ext: extFromMime(mime) };
+    }
+
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`Không thể tải dữ liệu ảnh (${res.status}).`);
+    }
+    const blob = await res.blob();
+    return { blob, ext: extFromMime(blob.type || 'image/jpeg') };
+  };
+
+  const triggerDownloadBlob = (blob: Blob, filename: string) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+  };
+
+  const buildImageFilename = (img: FieldImage, index: number, ext: string) => {
+    const safeCode = String(customerCode || 'KhachHang').replace(/[\/\\?%*:|"<>]/g, '-');
+    const typeLabel = img.type === 'meter' ? 'CongTo' : 'AnhChung';
+    const d = new Date(img.timestamp || Date.now());
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const dateStr = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+    return `${safeCode}_${typeLabel}_${dateStr}_${index + 1}.${ext}`;
+  };
+
+  const handleExportSingleImage = async (img: FieldImage, index: number) => {
+    setFeedback(null);
+    try {
+      const { blob, ext } = await imageToBlobAndExt(img.url);
+      const filename = buildImageFilename(img, index, ext);
+      triggerDownloadBlob(blob, filename);
+      setFeedback({
+        type: 'success',
+        message: `Đã tải xuống hình ảnh ${filename}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: `Xuất hình ảnh thất bại: ${formatErrorMessage(err)}`,
+      });
+    }
+  };
+
+  const handleExportAllImages = async () => {
+    if (data.images.length === 0) {
+      setFeedback({
+        type: 'info',
+        message: 'Chưa có hình ảnh nào để xuất về máy.',
+      });
+      return;
+    }
+
+    setIsExporting(true);
+    setFeedback(null);
+    let exportedCount = 0;
+
+    try {
+      for (let i = 0; i < data.images.length; i++) {
+        const img = data.images[i];
+        const { blob, ext } = await imageToBlobAndExt(img.url);
+        const filename = buildImageFilename(img, i, ext);
+        triggerDownloadBlob(blob, filename);
+        exportedCount++;
+        if (i < data.images.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+      }
+      setFeedback({
+        type: 'success',
+        message: `Đã xuất ${exportedCount} hình ảnh về máy thành công.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: `Xuất hình ảnh thất bại: ${formatErrorMessage(err)}`,
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const updateCoordinatesFromLocation = async () => {
     setIsGettingLocation(true);
     setFeedback(null);
@@ -485,12 +601,31 @@ export function FieldWorkSection({ customerCode }: { customerCode: string }) {
             disabled={isUploading}
             onClick={() => startCamera('meter')}
             className={twMerge(
-              'flex flex-1 items-center justify-center gap-2 bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold py-2.5 px-4 rounded-xl shadow-sm transition-colors',
+              'flex flex-1 min-w-[160px] items-center justify-center gap-2 bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold py-2.5 px-4 rounded-xl shadow-sm transition-colors',
               isUploading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-indigo-100'
             )}
           >
             <Tag className={twMerge('w-4 h-4', isUploading && 'animate-pulse')} />{' '}
             {isUploading ? 'Đang xử lý...' : 'Chụp ảnh công tơ'}
+          </button>
+          <button
+            type="button"
+            disabled={data.images.length === 0 || isUploading || isExporting}
+            onClick={handleExportAllImages}
+            className={twMerge(
+              'flex flex-1 min-w-[160px] items-center justify-center gap-2 bg-emerald-600 border border-emerald-600 text-white font-bold py-2.5 px-4 rounded-xl shadow-sm transition-colors',
+              data.images.length === 0 || isUploading || isExporting
+                ? 'opacity-50 cursor-not-allowed'
+                : 'hover:bg-emerald-700'
+            )}
+            title={data.images.length === 0 ? 'Chưa có ảnh để xuất' : `Tải toàn bộ ${data.images.length} hình ảnh về máy`}
+          >
+            <Download className={twMerge('w-4 h-4', isExporting && 'animate-bounce')} />{' '}
+            {isExporting
+              ? 'Đang xuất ảnh...'
+              : data.images.length > 0
+                ? `Xuất hình ảnh (${data.images.length})`
+                : 'Xuất hình ảnh'}
           </button>
         </div>
 
@@ -640,38 +775,60 @@ export function FieldWorkSection({ customerCode }: { customerCode: string }) {
 
         {/* Image Grid */}
         {data.images.length > 0 && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 pt-4 border-t border-slate-200">
-            {data.images.map((img) => (
-              <div key={img.id} className="relative group rounded-xl overflow-hidden border border-slate-200 bg-white shadow-sm">
-                <div className="aspect-square bg-slate-100">
-                  <img src={img.url} alt="Field" className="w-full h-full object-cover" />
-                </div>
-                <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"></div>
-                <div className="absolute top-2 left-2 flex gap-1">
-                  {img.type === 'meter' && (
-                    <span className="bg-indigo-500 text-white text-[10px] font-bold px-2 py-0.5 rounded shadow">
-                      Công tơ
-                    </span>
+          <div className="space-y-3 pt-4 border-t border-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 font-semibold">
+              <span>
+                Hình ảnh đã lưu: <strong className="text-slate-900">{data.images.length}</strong> ảnh
+                {' '}(Ảnh chung: {data.images.filter((i) => i.type !== 'meter').length} • Công tơ: {data.images.filter((i) => i.type === 'meter').length})
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+              {data.images.map((img, index) => (
+                <div key={img.id} className="relative group rounded-xl overflow-hidden border border-slate-200 bg-white shadow-sm">
+                  <div className="aspect-square bg-slate-100">
+                    <img src={img.url} alt="Field" className="w-full h-full object-cover" />
+                  </div>
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"></div>
+                  <div className="absolute top-2 left-2 flex gap-1">
+                    {img.type === 'meter' ? (
+                      <span className="bg-indigo-500 text-white text-[10px] font-bold px-2 py-0.5 rounded shadow">
+                        Công tơ
+                      </span>
+                    ) : (
+                      <span className="bg-slate-700/80 text-white text-[10px] font-bold px-2 py-0.5 rounded shadow">
+                        Ảnh chung
+                      </span>
+                    )}
+                  </div>
+                  <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-95 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    <button
+                      type="button"
+                      onClick={() => handleExportSingleImage(img, index)}
+                      className="p-1.5 bg-emerald-600 text-white rounded-lg shadow-sm hover:bg-emerald-700"
+                      title="Tải ảnh này về máy"
+                    >
+                      <Download className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveImage(img.id)}
+                      className="p-1.5 bg-red-500 text-white rounded-lg shadow-sm hover:bg-red-600"
+                      title="Xóa ảnh"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                  {typeof img.lat === 'number' && typeof img.lng === 'number' && (
+                    <div className="absolute bottom-2 left-2 right-2 text-[9px] text-white/90 font-mono flex items-center gap-1 drop-shadow-md">
+                      <MapPin className="w-2.5 h-2.5 shrink-0" />
+                      <span className="truncate">
+                        {img.lat.toFixed(4)}, {img.lng.toFixed(4)}
+                      </span>
+                    </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveImage(img.id)}
-                  className="absolute top-2 right-2 p-1.5 bg-red-500 text-white rounded-lg shadow-sm opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
-                  title="Xóa ảnh"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-                {typeof img.lat === 'number' && typeof img.lng === 'number' && (
-                  <div className="absolute bottom-2 left-2 right-2 text-[9px] text-white/90 font-mono flex items-center gap-1 drop-shadow-md">
-                    <MapPin className="w-2.5 h-2.5 shrink-0" />
-                    <span className="truncate">
-                      {img.lat.toFixed(4)}, {img.lng.toFixed(4)}
-                    </span>
-                  </div>
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         )}
       </div>
