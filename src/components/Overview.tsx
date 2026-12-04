@@ -1,15 +1,25 @@
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Customer } from '../types/customer';
-import { Users, Book, Building2, AlertTriangle, Zap, Activity, Box, GitCompare, FileText, Settings2, CalendarClock, FileEdit, Trash2, PlusCircle, Shapes, FileCheck2, Upload, Download, RotateCcw } from 'lucide-react';
+import { Users, Book, Building2, AlertTriangle, Zap, Activity, Box, GitCompare, FileText, Settings2, CalendarClock, FileEdit, Trash2, PlusCircle, Shapes, FileCheck2, Upload, Download, RotateCcw, Receipt, Phone, Search } from 'lucide-react';
 import { isExpiringSoonOrOverdue, isTargetYear } from '../utils/dateHelpers';
 import { exportContractSigningToExcel, isPB1508Customer, summarizeContractAssignees } from '../utils/contractSigningUtils';
 import { classifyCustomerType, CustomerTypeLabel, isShbtCustomer, MAIN_CUSTOMER_TYPE_LABELS } from '../utils/customerClassification';
+import {
+  compareInvoicesWithCustomers,
+  exportCustomersWithoutInvoiceExcel,
+  exportFullInvoiceComparisonExcel,
+  exportInvoicesAsHoaDonThangExcel,
+  groupInvoicesByNameAndPhone,
+  MonthlyInvoiceRecord,
+} from '../utils/invoiceUtils';
+import { INVOICE_CAT_ALL, INVOICE_CAT_GROUP_MISSING, INVOICE_CAT_WITH, INVOICE_CAT_WITHOUT } from './MonthlyInvoicesDetails';
 
 interface OverviewProps {
   customers: Customer[];
+  monthlyInvoices?: MonthlyInvoiceRecord[];
   sourcePointStationCodes?: Set<string>;
   onNavigate: (
-    mode: 'all' | 'books' | 'stations' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'periodic2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'contractSigning',
+    mode: 'all' | 'books' | 'stations' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'periodic2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'contractSigning' | 'monthlyInvoices',
     initialCategory?: string
   ) => void;
   onImportContractFile?: (file: File) => Promise<void>;
@@ -18,10 +28,14 @@ interface OverviewProps {
   onImportAssigneeFile?: (file: File) => Promise<void>;
   onResetAssigneeFile?: () => void;
   assigneeFileName?: string | null;
+  onImportMonthlyInvoiceFile?: (file: File) => Promise<void>;
+  onResetMonthlyInvoiceFile?: () => void;
+  invoiceFileName?: string | null;
 }
 
 export function Overview({
   customers,
+  monthlyInvoices = [],
   sourcePointStationCodes,
   onNavigate,
   onImportContractFile,
@@ -30,12 +44,19 @@ export function Overview({
   onImportAssigneeFile,
   onResetAssigneeFile,
   assigneeFileName,
+  onImportMonthlyInvoiceFile,
+  onResetMonthlyInvoiceFile,
+  invoiceFileName,
 }: OverviewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const assigneeFileInputRef = useRef<HTMLInputElement>(null);
+  const invoiceFileInputRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [invoiceImportError, setInvoiceImportError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isImportingAssignee, setIsImportingAssignee] = useState(false);
+  const [isImportingInvoice, setIsImportingInvoice] = useState(false);
+  const [invoiceGroupQuery, setInvoiceGroupQuery] = useState('');
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -66,6 +87,22 @@ export function Overview({
       setImportError(err?.message || 'Không thể đọc file Excel Giao lấy giấy tờ.');
     } finally {
       setIsImportingAssignee(false);
+    }
+  };
+
+  const handleInvoiceFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportMonthlyInvoiceFile) return;
+
+    setInvoiceImportError(null);
+    setIsImportingInvoice(true);
+    try {
+      await onImportMonthlyInvoiceFile(file);
+    } catch (err: any) {
+      setInvoiceImportError(err?.message || 'Không thể đọc file Excel Hóa đơn tháng.');
+    } finally {
+      setIsImportingInvoice(false);
     }
   };
 
@@ -169,6 +206,10 @@ export function Overview({
     const pb1508ReasonCounts = Array.from(pb1508ReasonMap.entries()).sort((a, b) => b[1] - a[1]);
     const pb1508AssigneeStats = summarizeContractAssignees(pb1508Customers);
 
+    const invoiceGroups = groupInvoicesByNameAndPhone(monthlyInvoices, customers);
+    const invoiceComparison = compareInvoicesWithCustomers(monthlyInvoices, customers);
+    const totalInvoiceAmount = invoiceComparison.trackedInvoices.reduce((sum, inv) => sum + inv.tienVcAmount, 0);
+
     return {
       totalCustomers: currentCustomers.length,
       totalBooks: uniqueBooks.size,
@@ -206,8 +247,23 @@ export function Overview({
       pb1508UnsignedNonShbt: pb1508UnsignedNonShbtList.length,
       pb1508ReasonCounts,
       pb1508AssigneeStats,
+      invoiceGroups,
+      invoiceComparison,
+      totalInvoiceAmount,
     };
-  }, [customers, sourcePointStationCodes]);
+  }, [customers, sourcePointStationCodes, monthlyInvoices]);
+
+  const filteredInvoiceGroups = useMemo(() => {
+    const q = invoiceGroupQuery.trim().toLowerCase();
+    if (!q) return stats.invoiceGroups;
+    return stats.invoiceGroups.filter(
+      g =>
+        g.tenKhang.toLowerCase().includes(q) ||
+        g.dthoaiDvu.toLowerCase().includes(q) ||
+        g.uniqueCustomerCodes.some(c => c.toLowerCase().includes(q)) ||
+        g.missingCustomers.some(c => c.customerCode.toLowerCase().includes(q))
+    );
+  }, [stats.invoiceGroups, invoiceGroupQuery]);
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50 p-8">
@@ -348,6 +404,13 @@ export function Overview({
             value={stats.pb1508Signed}
             subtitle={`Đã ký: ${stats.pb1508Signed}/${stats.pb1508Total} • Chưa ký: ${stats.pb1508Unsigned}`}
             onClick={() => onNavigate('contractSigning')}
+          />
+          <StatCard
+            icon={Receipt}
+            title="Khách Hàng gửi Hóa đơn"
+            value={stats.invoiceGroups.length}
+            subtitle={`Có HĐ: ${stats.invoiceComparison.withInvoiceCustomers.length} • Chưa HĐ: ${stats.invoiceComparison.withoutInvoiceCustomers.length}`}
+            onClick={() => onNavigate('monthlyInvoices', stats.invoiceGroups[0]?.key || INVOICE_CAT_ALL)}
           />
         </div>
 
@@ -702,6 +765,267 @@ export function Overview({
               </div>
             </div>
           )}
+        </section>
+
+        {/* Mục Khách Hàng gửi Hóa đơn (Hóa đơn tháng) */}
+        <section className="bg-white rounded-2xl border border-indigo-200 shadow-sm p-6 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
+                <Receipt className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-lg font-black text-slate-900">Khách Hàng gửi Hóa đơn</h3>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    {invoiceFileName ? `File: ${invoiceFileName}` : 'Google Sheet: Hóa đơn tháng'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-1 font-medium">
+                  Thống kê {stats.invoiceGroups.length} đơn vị khách hàng gửi Hóa đơn theo danh sách quy định từ Hóa đơn tháng và đối chiếu với Danh sách tổng.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <input
+                ref={invoiceFileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleInvoiceFileChange}
+                className="hidden"
+              />
+              {onImportMonthlyInvoiceFile && (
+                <button
+                  type="button"
+                  onClick={() => invoiceFileInputRef.current?.click()}
+                  disabled={isImportingInvoice}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {isImportingInvoice ? 'Đang nạp...' : 'Nạp File Hóa đơn tháng'}
+                </button>
+              )}
+              {invoiceFileName && onResetMonthlyInvoiceFile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInvoiceImportError(null);
+                    onResetMonthlyInvoiceFile();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  HĐ tháng mặc định
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  exportInvoicesAsHoaDonThangExcel(
+                    stats.invoiceComparison.trackedInvoices,
+                    `Hoa_Don_Thang_${stats.invoiceGroups.length}_Khach_Hang`,
+                    `Tổng hợp ${stats.invoiceGroups.length} Khách hàng gửi Hóa đơn`
+                  )
+                }
+                disabled={stats.invoiceComparison.trackedInvoices.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Xuất Excel (Hóa đơn tháng)
+              </button>
+              <button
+                type="button"
+                onClick={() => exportFullInvoiceComparisonExcel(monthlyInvoices, customers)}
+                disabled={monthlyInvoices.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Xuất Excel Đối chiếu
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('monthlyInvoices', INVOICE_CAT_WITHOUT)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors"
+              >
+                Xem chi tiết
+              </button>
+            </div>
+          </div>
+
+          {invoiceImportError && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+              {invoiceImportError}
+            </div>
+          )}
+
+          {/* 4 Comparison Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <button
+              type="button"
+              onClick={() => onNavigate('monthlyInvoices', stats.invoiceGroups[0]?.key || INVOICE_CAT_ALL)}
+              className="text-left p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 hover:border-indigo-400 hover:shadow-sm transition-all"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">Khách hàng gửi HĐ</p>
+              <p className="text-2xl font-black text-indigo-950 mt-1">{stats.invoiceGroups.length}</p>
+              <p className="text-xs text-indigo-700 font-medium mt-1">
+                Tổng {stats.invoiceComparison.trackedInvoices.length} hóa đơn
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('monthlyInvoices', INVOICE_CAT_ALL)}
+              className="text-left p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-indigo-300 hover:shadow-sm transition-all"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Tổng tiền Hóa đơn tháng</p>
+              <p className="text-xl font-black text-slate-900 mt-1 truncate" title={`${stats.totalInvoiceAmount.toLocaleString('vi-VN')} đ`}>
+                {stats.totalInvoiceAmount.toLocaleString('vi-VN')} đ
+              </p>
+              <p className="text-xs text-slate-500 font-medium mt-1">
+                {stats.invoiceComparison.totalUniqueInvoiceCodes} mã KH phát sinh HĐ
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('monthlyInvoices', INVOICE_CAT_WITH)}
+              className="text-left p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 hover:border-emerald-400 hover:shadow-sm transition-all"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Mã KH có hóa đơn</p>
+              <p className="text-2xl font-black text-emerald-900 mt-1">{stats.invoiceComparison.withInvoiceCustomers.length}</p>
+              <p className="text-xs text-emerald-700 font-medium mt-1">
+                Khớp với Danh sách tổng ({stats.totalCustomers} KH)
+              </p>
+            </button>
+
+              <div className="p-4 rounded-xl bg-red-50/70 border border-red-200 flex flex-col justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('monthlyInvoices', INVOICE_CAT_WITHOUT)}
+                className="text-left group"
+              >
+                <p className="text-[11px] font-bold uppercase tracking-wider text-red-700">Mã không có hóa đơn</p>
+                <p className="text-2xl font-black text-red-900 mt-1 group-hover:underline">
+                  {stats.invoiceComparison.withoutInvoiceCustomers.length}
+                </p>
+                <p className="text-xs text-red-700 font-medium mt-1">
+                  {stats.invoiceComparison.groupMatchedMissingCustomers.length > 0
+                    ? `Gồm ${stats.invoiceComparison.groupMatchedMissingCustomers.length} mã trùng Tên+SĐT`
+                    : 'Bấm để xem từng mã KH chưa có HĐ'}
+                </p>
+              </button>
+              <div className="flex flex-wrap gap-1.5">
+                {stats.invoiceComparison.groupMatchedMissingCustomers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('monthlyInvoices', INVOICE_CAT_GROUP_MISSING)}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold transition-colors"
+                  >
+                    Cùng Tên+SĐT ({stats.invoiceComparison.groupMatchedMissingCustomers.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => exportCustomersWithoutInvoiceExcel(stats.invoiceComparison.withoutInvoiceCustomers)}
+                  disabled={stats.invoiceComparison.withoutInvoiceCustomers.length === 0}
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold transition-colors disabled:opacity-40"
+                >
+                  <Download className="w-3 h-3" />
+                  Xuất DS không có HĐ
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Danh sách 14 khách hàng gửi hóa đơn */}
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Danh sách khách hàng gửi hóa đơn ({filteredInvoiceGroups.length}/{stats.invoiceGroups.length} đơn vị)
+                </h4>
+                <p className="text-[11px] text-slate-400 font-medium mt-0.5">
+                  Bấm vào từng mục để xem chi tiết hoặc tải file Excel theo mẫu Hóa đơn tháng
+                </p>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Tìm tên KH, số điện thoại, mã KH..."
+                  value={invoiceGroupQuery}
+                  onChange={(e) => setInvoiceGroupQuery(e.target.value)}
+                  className="w-full text-xs border border-slate-200 rounded-xl pl-8 pr-3 py-2 bg-slate-50 focus:bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            </div>
+
+            {filteredInvoiceGroups.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                Chưa có dữ liệu Hóa đơn tháng hoặc không tìm thấy khách hàng phù hợp.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {filteredInvoiceGroups.map(group => (
+                  <div
+                    key={group.key}
+                    onClick={() => onNavigate('monthlyInvoices', group.key)}
+                    className="p-4 rounded-xl bg-slate-50 hover:bg-indigo-50/70 border border-slate-200 hover:border-indigo-300 transition-all cursor-pointer flex flex-col justify-between gap-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 break-words" title={group.tenKhang}>
+                          {group.id}. {group.tenKhang}
+                        </p>
+                        {group.note && (
+                          <p className="text-[10px] font-medium text-amber-700 mt-0.5 break-words">
+                            {group.note}
+                          </p>
+                        )}
+                        <p className="text-[11px] font-mono font-semibold text-indigo-700 mt-1 flex items-start gap-1">
+                          <Phone className="w-3 h-3 shrink-0 mt-0.5" />
+                          <span className="break-all">{group.dthoaiDvu || 'Chưa có SĐT'}</span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          exportInvoicesAsHoaDonThangExcel(
+                            group.invoices,
+                            `HoaDonThang_${group.id}_${group.tenKhang}`,
+                            group.tenKhang
+                          );
+                        }}
+                        disabled={group.invoices.length === 0}
+                        className="p-1.5 rounded-lg bg-white hover:bg-emerald-600 text-emerald-700 hover:text-white border border-slate-200 hover:border-emerald-600 transition-colors shrink-0 disabled:opacity-40"
+                        title="Xuất Excel (theo file Hóa đơn tháng) cho mục này"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] pt-2 border-t border-slate-200/70">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-slate-600">
+                          {group.invoices.length} HĐ • {group.uniqueCustomerCodes.length} mã KH
+                        </span>
+                        {group.missingCustomers.length > 0 && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                            {group.missingCustomers.length} mã chưa HĐ
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono font-bold text-emerald-700">
+                        {group.totalAmount.toLocaleString('vi-VN')} đ
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
       </div>
     </div>

@@ -8,6 +8,12 @@ import {
   parseContractAssigneeExcelFile,
   parseContractSigningExcelFile,
 } from '../utils/contractSigningUtils';
+import {
+  buildMonthlyInvoicesFromMatrix,
+  enrichInvoicesWithCustomers,
+  MonthlyInvoiceRecord,
+  parseMonthlyInvoiceExcelFile,
+} from '../utils/invoiceUtils';
 
 const SPREADSHEET_ID = '1eAoUT8U-vRVU8RBF8TrdvFoZmRiEzRR1Tnq3oiwgia0';
 
@@ -116,6 +122,9 @@ export function useGoogleSheets(accessToken: string | null) {
   const [defaultAssigneeMap, setDefaultAssigneeMap] = useState<Map<string, string>>(new Map());
   const [uploadedAssigneeMap, setUploadedAssigneeMap] = useState<Map<string, string> | null>(null);
   const [assigneeFileName, setAssigneeFileName] = useState<string | null>(null);
+  const [defaultMonthlyInvoices, setDefaultMonthlyInvoices] = useState<MonthlyInvoiceRecord[]>([]);
+  const [uploadedMonthlyInvoices, setUploadedMonthlyInvoices] = useState<MonthlyInvoiceRecord[] | null>(null);
+  const [invoiceFileName, setInvoiceFileName] = useState<string | null>(null);
 
   const fetchCustomers = useCallback(async () => {
     setLoading(true);
@@ -148,6 +157,7 @@ export function useGoogleSheets(accessToken: string | null) {
         let stationNamesSheetTitle = null;
         let nlmtSheetTitle = null;
         let assigneeSheetTitle = null;
+        let invoiceSheetTitle = null;
         for (const s of metaData.sheets) {
           const title = `${s.properties.title}`.toLowerCase();
           if (title.includes('phải thay định kỳ') || title === 'danh sách phải thay định kỳ') {
@@ -176,6 +186,9 @@ export function useGoogleSheets(accessToken: string | null) {
           }
           if (title.includes('giao lấy giấy') || title.includes('giao lay giay') || title.includes('giao giấy')) {
             assigneeSheetTitle = s.properties.title;
+          }
+          if (title.includes('hóa đơn') || title.includes('hoa don')) {
+            invoiceSheetTitle = s.properties.title;
           }
           if (s.properties.sheetId === 1131885151) tiSheetTitle = s.properties.title;
           if (s.properties.sheetId === 1880586484) sourcePointsSheetTitle = s.properties.title;
@@ -509,9 +522,28 @@ export function useGoogleSheets(accessToken: string | null) {
           }
         }
 
+        let fetchedInvoices: MonthlyInvoiceRecord[] = [];
+        if (invoiceSheetTitle) {
+          try {
+            const invRes = await fetch(
+              `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${encodeURIComponent(invoiceSheetTitle)}!A1:M`,
+              { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+            if (invRes.ok) {
+              const rawInvData = await invRes.json();
+              if (rawInvData.values && Array.isArray(rawInvData.values)) {
+                fetchedInvoices = buildMonthlyInvoicesFromMatrix(rawInvData.values);
+              }
+            }
+          } catch (e) {
+            console.error("Failed to fetch Hóa đơn tháng sheet", e);
+          }
+        }
+
         setStationNames(fetchedStationNames);
         setDefaultContractMap(fetchedContractMap);
         setDefaultAssigneeMap(fetchedAssigneeMap);
+        setDefaultMonthlyInvoices(fetchedInvoices);
         setTiCustomers(fetchedTiData);
         setSourcePoints(fetchedSourcePointsData);
         setTiSourcePoints(fetchedTiSourcePointsData);
@@ -529,9 +561,28 @@ export function useGoogleSheets(accessToken: string | null) {
         const url9 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Mã trạm và tên Trạm')}`;
         const url10 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Danh sách KH NLMT, 3P GT')}`;
         const url11 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Giao lấy giấy tở')}`;
+        let invoiceGid = '1762772381';
+        try {
+          const htmlRes = await fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/htmlview`);
+          if (htmlRes.ok) {
+            const html = await htmlRes.text();
+            const matches = [...html.matchAll(/name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]*gid=(\d+)/g)];
+            const invMatch = matches.find(m => {
+              const lower = m[1].toLowerCase();
+              return lower.includes('hóa đơn') || lower.includes('hoa don') || lower.includes('hđ tháng');
+            });
+            if (invMatch?.[2]) {
+              invoiceGid = invMatch[2];
+            }
+          }
+        } catch {
+          // Fallback to default gid 1762772381
+        }
+
+        const url12 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=${invoiceGid}`;
 
         try {
-          const [text1, text2, text3, text4, text5, text6, text7, text8, text9, text10, text11] = await Promise.all([
+          const [text1, text2, text3, text4, text5, text6, text7, text8, text9, text10, text11, text12] = await Promise.all([
             fetch(url1).then(r => r.text()),
             fetch(url2).then(r => r.text()),
             fetch(url3).then(r => r.text()).catch(() => ''),
@@ -542,7 +593,8 @@ export function useGoogleSheets(accessToken: string | null) {
             fetch(url8).then(r => r.text()).catch(() => ''),
             fetch(url9).then(r => r.text()).catch(() => ''),
             fetch(url10).then(r => r.text()).catch(() => ''),
-            fetch(url11).then(r => r.text()).catch(() => '')
+            fetch(url11).then(r => r.text()).catch(() => ''),
+            fetch(url12).then(r => r.text()).catch(() => '')
           ]);
 
           let parsedMain: Customer[] = [];
@@ -825,9 +877,24 @@ export function useGoogleSheets(accessToken: string | null) {
             });
           }
 
+          let fetchedInvoices: MonthlyInvoiceRecord[] = [];
+          if (text12) {
+            Papa.parse(text12, {
+              header: false,
+              skipEmptyLines: true,
+              complete: (results) => {
+                const data = results.data as string[][];
+                if (data.length > 0) {
+                  fetchedInvoices = buildMonthlyInvoicesFromMatrix(data);
+                }
+              }
+            });
+          }
+
           setStationNames(fetchedStationNames);
           setDefaultContractMap(fetchedContractMap);
           setDefaultAssigneeMap(fetchedAssigneeMap);
+          setDefaultMonthlyInvoices(fetchedInvoices);
           setTiCustomers(fetchedTiData);
           setSourcePoints(fetchedSourcePointsData);
           setTiSourcePoints(fetchedTiSourcePointsData);
@@ -872,6 +939,17 @@ export function useGoogleSheets(accessToken: string | null) {
     setAssigneeFileName(null);
   }, []);
 
+  const importMonthlyInvoiceFile = useCallback(async (file: File) => {
+    const parsed = await parseMonthlyInvoiceExcelFile(file);
+    setUploadedMonthlyInvoices(parsed);
+    setInvoiceFileName(file.name);
+  }, []);
+
+  const resetMonthlyInvoiceFile = useCallback(() => {
+    setUploadedMonthlyInvoices(null);
+    setInvoiceFileName(null);
+  }, []);
+
   const enrichedCustomers = useMemo(() => {
     const activeContractMap = uploadedContractMap ?? defaultContractMap;
     const activeAssigneeMap = uploadedAssigneeMap ?? defaultAssigneeMap;
@@ -885,12 +963,18 @@ export function useGoogleSheets(accessToken: string | null) {
     });
   }, [customers, defaultContractMap, uploadedContractMap, defaultAssigneeMap, uploadedAssigneeMap]);
 
+  const monthlyInvoices = useMemo(
+    () => enrichInvoicesWithCustomers(uploadedMonthlyInvoices ?? defaultMonthlyInvoices, enrichedCustomers),
+    [uploadedMonthlyInvoices, defaultMonthlyInvoices, enrichedCustomers]
+  );
+
   return {
     customers: enrichedCustomers,
     tiCustomers,
     sourcePoints,
     tiSourcePoints,
     stationNames,
+    monthlyInvoices,
     loading,
     error,
     fetchCustomers,
@@ -900,5 +984,8 @@ export function useGoogleSheets(accessToken: string | null) {
     importAssigneeFile,
     resetAssigneeFile,
     assigneeFileName,
+    importMonthlyInvoiceFile,
+    resetMonthlyInvoiceFile,
+    invoiceFileName,
   };
 }
