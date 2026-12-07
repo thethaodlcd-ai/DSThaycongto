@@ -29,7 +29,13 @@ export const TRACKED_INVOICE_CUSTOMERS: TrackedInvoiceCustomerConfig[] = [
     id: 2,
     key: 'tracked_2',
     displayName: 'Ban Quản lý dự án đầu tư xây dựng đặc khu Côn Đảo',
-    excludeCodes: ['PB15080001414', 'PB15080001415', 'PB15080003136', 'PB15080003392'],
+    includeCodes: [
+      'PB15080001414',
+      'PB15080001415',
+      'PB15080003136',
+      'PB15080003140',
+      'PB15080003392',
+    ],
   },
   { id: 3, key: 'tracked_3', displayName: 'Văn phòng Đảng ủy đặc khu Côn Đảo' },
   { id: 4, key: 'tracked_4', displayName: 'Văn phòng HĐND và UBND đặc khu Côn Đảo' },
@@ -70,6 +76,7 @@ export const TRACKED_INVOICE_CUSTOMERS: TrackedInvoiceCustomerConfig[] = [
   { id: 13, key: 'tracked_13', displayName: 'TRƯỜNG MẦM NON HƯỚNG DƯƠNG' },
   { id: 14, key: 'tracked_14', displayName: 'Trường tiểu học Cao Văn Ngọc đặc khu Côn Đảo' },
   { id: 15, key: 'tracked_15', displayName: 'Công an đặc khu Côn Đảo' },
+  { id: 16, key: 'tracked_16', displayName: 'Công ty TNHH Thu Tâm Côn Đảo' },
 ];
 
 export interface InvoiceCustomerGroup {
@@ -401,7 +408,10 @@ export function groupInvoicesByNameAndPhone(
       if (g.cfg.excludeCodes?.length) {
         note = `Trừ ${g.cfg.excludeCodes.length} mã: ${g.cfg.excludeCodes.join(', ')}`;
       } else if (g.cfg.includeCodes?.length) {
-        note = `Gồm ${g.cfg.includeCodes.length} mã đơn vị trực thuộc`;
+        note =
+          g.cfg.includeCodes.length <= 6
+            ? `Chỉ lấy ${g.cfg.includeCodes.length} mã: ${g.cfg.includeCodes.join(', ')}`
+            : `Gồm ${g.cfg.includeCodes.length} mã đơn vị trực thuộc`;
       }
 
       return {
