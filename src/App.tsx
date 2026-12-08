@@ -9,6 +9,7 @@ import { PricingList } from './components/PricingList';
 import { TIList } from './components/TIList';
 import { SourcePointsList } from './components/SourcePointsList';
 import { MonthlyInvoicesDetails } from './components/MonthlyInvoicesDetails';
+import { Production12Details } from './components/Production12Details';
 import { extractSourcePointStationCodes } from './utils/sourcePointStations';
 import { LayoutDashboard, List, LogOut, DownloadCloud, Unlock } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -20,11 +21,11 @@ export default function App() {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'details' | 'periodic' | 'pricing' | 'ti' | 'sourcePoints'>('overview');
-  const [detailsMode, setDetailsMode] = useState<'books' | 'stations' | 'all' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'excludeSpecificPrices' | 'periodic2026' | 'replaced2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'contractSigning' | 'monthlyInvoices'>('books');
+  const [detailsMode, setDetailsMode] = useState<'books' | 'stations' | 'all' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'excludeSpecificPrices' | 'periodic2026' | 'replaced2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'contractSigning' | 'monthlyInvoices' | 'production12'>('books');
   const [detailsInitialCategory, setDetailsInitialCategory] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const { customers, tiCustomers, sourcePoints, tiSourcePoints, stationNames, monthlyInvoices, loading, error, fetchCustomers, importContractFile, resetContractFile, contractFileName, importAssigneeFile, resetAssigneeFile, assigneeFileName, importMonthlyInvoiceFile, resetMonthlyInvoiceFile, invoiceFileName } = useGoogleSheets(accessToken);
+  const { customers, tiCustomers, sourcePoints, tiSourcePoints, stationNames, monthlyInvoices, production12Data, loading, error, fetchCustomers, importContractFile, resetContractFile, contractFileName, importAssigneeFile, resetAssigneeFile, assigneeFileName, importMonthlyInvoiceFile, resetMonthlyInvoiceFile, invoiceFileName, importProduction12File, resetProduction12File, production12FileName } = useGoogleSheets(accessToken);
   const sourcePointStationCodes = useMemo(() => extractSourcePointStationCodes(sourcePoints), [sourcePoints]);
 
   useEffect(() => {
@@ -285,6 +286,7 @@ export default function App() {
               <Overview 
                 customers={customers}
                 monthlyInvoices={monthlyInvoices}
+                production12Data={production12Data}
                 sourcePointStationCodes={sourcePointStationCodes}
                 onNavigate={(mode, initialCategory) => {
                   setDetailsMode(mode);
@@ -300,6 +302,9 @@ export default function App() {
                 onImportMonthlyInvoiceFile={importMonthlyInvoiceFile}
                 onResetMonthlyInvoiceFile={resetMonthlyInvoiceFile}
                 invoiceFileName={invoiceFileName}
+                onImportProduction12File={importProduction12File}
+                onResetProduction12File={resetProduction12File}
+                production12FileName={production12FileName}
               />
             ) : activeTab === 'details' ? (
               detailsMode === 'monthlyInvoices' ? (
@@ -308,6 +313,13 @@ export default function App() {
                   monthlyInvoices={monthlyInvoices}
                   initialCategory={detailsInitialCategory}
                   invoiceFileName={invoiceFileName}
+                />
+              ) : detailsMode === 'production12' ? (
+                <Production12Details
+                  customers={customers}
+                  production12Data={production12Data}
+                  initialCategory={detailsInitialCategory}
+                  production12FileName={production12FileName}
                 />
               ) : (
                 <Details customers={customers} mode={detailsMode} initialCategory={detailsInitialCategory} stationNames={stationNames} sourcePointStationCodes={sourcePointStationCodes} />

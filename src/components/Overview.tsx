@@ -13,13 +13,27 @@ import {
   MonthlyInvoiceRecord,
 } from '../utils/invoiceUtils';
 import { INVOICE_CAT_ALL, INVOICE_CAT_GROUP_MISSING, INVOICE_CAT_WITH, INVOICE_CAT_WITHOUT } from './MonthlyInvoicesDetails';
+import {
+  compareShbtWithProduction12,
+  exportShbtProduction12Excel,
+  Production12Dataset,
+  SHBT_HIGH_PRODUCTION_THRESHOLD,
+} from '../utils/production12Utils';
+import {
+  PROD12_CAT_ALL_SHBT,
+  PROD12_CAT_MISSING,
+  PROD12_CAT_OVER400,
+  PROD12_CAT_UNDER400,
+  PROD12_MONTH_PREFIX,
+} from './Production12Details';
 
 interface OverviewProps {
   customers: Customer[];
   monthlyInvoices?: MonthlyInvoiceRecord[];
+  production12Data?: Production12Dataset | null;
   sourcePointStationCodes?: Set<string>;
   onNavigate: (
-    mode: 'all' | 'books' | 'stations' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'periodic2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'contractSigning' | 'monthlyInvoices',
+    mode: 'all' | 'books' | 'stations' | 'overdue' | 'phase1' | 'phase3' | 'types' | 'tiRatios' | 'notesAndSolar' | 'phase1Direct' | 'phase1Indirect' | 'phase3Direct' | 'phase3Indirect' | 'periodic2026' | 'changedCustomers' | 'removedCustomers' | 'newCustomers' | 'customerTypes' | 'customersWithPE' | 'contractSigning' | 'monthlyInvoices' | 'production12',
     initialCategory?: string
   ) => void;
   onImportContractFile?: (file: File) => Promise<void>;
@@ -31,11 +45,15 @@ interface OverviewProps {
   onImportMonthlyInvoiceFile?: (file: File) => Promise<void>;
   onResetMonthlyInvoiceFile?: () => void;
   invoiceFileName?: string | null;
+  onImportProduction12File?: (file: File) => Promise<void>;
+  onResetProduction12File?: () => void;
+  production12FileName?: string | null;
 }
 
 export function Overview({
   customers,
   monthlyInvoices = [],
+  production12Data = null,
   sourcePointStationCodes,
   onNavigate,
   onImportContractFile,
@@ -47,16 +65,24 @@ export function Overview({
   onImportMonthlyInvoiceFile,
   onResetMonthlyInvoiceFile,
   invoiceFileName,
+  onImportProduction12File,
+  onResetProduction12File,
+  production12FileName,
 }: OverviewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const assigneeFileInputRef = useRef<HTMLInputElement>(null);
   const invoiceFileInputRef = useRef<HTMLInputElement>(null);
+  const production12FileInputRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [invoiceImportError, setInvoiceImportError] = useState<string | null>(null);
+  const [production12ImportError, setProduction12ImportError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isImportingAssignee, setIsImportingAssignee] = useState(false);
   const [isImportingInvoice, setIsImportingInvoice] = useState(false);
+  const [isImportingProduction12, setIsImportingProduction12] = useState(false);
   const [invoiceGroupQuery, setInvoiceGroupQuery] = useState('');
+  const [production12Query, setProduction12Query] = useState('');
+  const [production12OnlyOver400, setProduction12OnlyOver400] = useState(true);
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -103,6 +129,22 @@ export function Overview({
       setInvoiceImportError(err?.message || 'Không thể đọc file Excel Hóa đơn tháng.');
     } finally {
       setIsImportingInvoice(false);
+    }
+  };
+
+  const handleProduction12FileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportProduction12File) return;
+
+    setProduction12ImportError(null);
+    setIsImportingProduction12(true);
+    try {
+      await onImportProduction12File(file);
+    } catch (err: any) {
+      setProduction12ImportError(err?.message || 'Không thể đọc file Excel Sản lượng 12.');
+    } finally {
+      setIsImportingProduction12(false);
     }
   };
 
@@ -209,6 +251,7 @@ export function Overview({
     const invoiceGroups = groupInvoicesByNameAndPhone(monthlyInvoices, customers);
     const invoiceComparison = compareInvoicesWithCustomers(monthlyInvoices, customers);
     const totalInvoiceAmount = invoiceComparison.trackedInvoices.reduce((sum, inv) => sum + inv.tienVcAmount, 0);
+    const production12Stats = compareShbtWithProduction12(production12Data, customers);
 
     return {
       totalCustomers: currentCustomers.length,
@@ -250,8 +293,9 @@ export function Overview({
       invoiceGroups,
       invoiceComparison,
       totalInvoiceAmount,
+      production12Stats,
     };
-  }, [customers, sourcePointStationCodes, monthlyInvoices]);
+  }, [customers, sourcePointStationCodes, monthlyInvoices, production12Data]);
 
   const filteredInvoiceGroups = useMemo(() => {
     const q = invoiceGroupQuery.trim().toLowerCase();
@@ -264,6 +308,24 @@ export function Overview({
         g.missingCustomers.some(c => c.customerCode.toLowerCase().includes(q))
     );
   }, [stats.invoiceGroups, invoiceGroupQuery]);
+
+  const filteredProduction12Rows = useMemo(() => {
+    const base = production12OnlyOver400
+      ? stats.production12Stats.over400Rows
+      : stats.production12Stats.matchedShbtRows;
+    const q = production12Query.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(({ record, customer }) => {
+      return (
+        record.maKhang.toLowerCase().includes(q) ||
+        record.tenKhang.toLowerCase().includes(q) ||
+        record.diachiCto.toLowerCase().includes(q) ||
+        record.maTram.toLowerCase().includes(q) ||
+        record.maSogcs.toLowerCase().includes(q) ||
+        customer.phoneNumber.toLowerCase().includes(q)
+      );
+    });
+  }, [stats.production12Stats, production12OnlyOver400, production12Query]);
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50 p-8">
@@ -411,6 +473,14 @@ export function Overview({
             value={stats.invoiceGroups.length}
             subtitle={`Có HĐ: ${stats.invoiceComparison.withInvoiceCustomers.length} • Chưa HĐ: ${stats.invoiceComparison.withoutInvoiceCustomers.length}`}
             onClick={() => onNavigate('monthlyInvoices', stats.invoiceGroups[0]?.key || INVOICE_CAT_ALL)}
+          />
+          <StatCard
+            icon={Zap}
+            title="SHBT Sản lượng > 400 kW"
+            value={stats.production12Stats.over400Rows.length}
+            highlight={stats.production12Stats.over400Rows.length > 0}
+            subtitle={`SHBT: ${stats.production12Stats.matchedShbtRows.length}/${stats.production12Stats.totalShbtInList} • ${stats.production12Stats.over400CellCount} lượt tháng`}
+            onClick={() => onNavigate('production12', PROD12_CAT_OVER400)}
           />
         </div>
 
@@ -938,7 +1008,7 @@ export function Overview({
             </div>
           </div>
 
-          {/* Danh sách 14 khách hàng gửi hóa đơn */}
+          {/* Danh sách khách hàng gửi hóa đơn */}
           <div className="pt-3 border-t border-slate-100 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -1023,6 +1093,342 @@ export function Overview({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Mục Thống kê khách hàng Sinh hoạt (SHBT) theo File Excel Sản lượng 12 (> 400 kW tô đỏ) */}
+        <section className="bg-white rounded-2xl border border-rose-200 shadow-sm p-6 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <Zap className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-slate-900">
+                  Sản lượng 12 — Khách hàng Sinh hoạt (SHBT) &gt; 400 kW
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 font-medium">
+                  Chỉ lọc khách hàng Sinh hoạt (SHBT) đối chiếu với Danh sách tổng; tự động chuyển đỏ các tháng có sản lượng &gt; 400 kW.
+                  {production12FileName ? (
+                    <span className="ml-1.5 text-emerald-700 font-semibold">
+                      (Đang dùng file: {production12FileName})
+                    </span>
+                  ) : (
+                    <span className="ml-1.5 text-slate-400">(Nguồn: Sheet Sản lượng 12)</span>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={production12FileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleProduction12FileChange}
+                className="hidden"
+              />
+              {onImportProduction12File && (
+                <button
+                  type="button"
+                  onClick={() => production12FileInputRef.current?.click()}
+                  disabled={isImportingProduction12}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {isImportingProduction12 ? 'Đang đọc...' : 'Tải File Sản lượng 12'}
+                </button>
+              )}
+              {production12FileName && onResetProduction12File && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProduction12ImportError(null);
+                    onResetProduction12File();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  SL 12 mặc định
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  exportShbtProduction12Excel(
+                    stats.production12Stats.over400Rows,
+                    stats.production12Stats.monthHeaders,
+                    stats.production12Stats.avgHeader,
+                    'SanLuong12_SHBT_Tren400kW'
+                  )
+                }
+                disabled={stats.production12Stats.over400Rows.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white transition-colors disabled:opacity-50"
+                title="Xuất file Excel giống mẫu Sản lượng 12 (chỉ gồm KH SHBT > 400 kW, tô đỏ số > 400)"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Xuất Excel (&gt; 400 kW)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  exportShbtProduction12Excel(
+                    stats.production12Stats.matchedShbtRows,
+                    stats.production12Stats.monthHeaders,
+                    stats.production12Stats.avgHeader,
+                    'SanLuong12_TatCa_SHBT'
+                  )
+                }
+                disabled={stats.production12Stats.matchedShbtRows.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-50"
+                title="Xuất toàn bộ khách hàng SHBT theo mẫu Sản lượng 12 (tô đỏ số > 400)"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Xuất toàn bộ SHBT
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('production12', PROD12_CAT_OVER400)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors"
+              >
+                Xem chi tiết
+              </button>
+            </div>
+          </div>
+
+          {production12ImportError && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+              {production12ImportError}
+            </div>
+          )}
+
+          {/* 4 Thẻ thống kê nhanh SHBT Sản lượng 12 */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <button
+              type="button"
+              onClick={() => onNavigate('production12', PROD12_CAT_ALL_SHBT)}
+              className="text-left p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 hover:border-indigo-400 hover:shadow-sm transition-all"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">KH Sinh hoạt (SHBT)</p>
+              <p className="text-2xl font-black text-indigo-950 mt-1">
+                {stats.production12Stats.matchedShbtRows.length}
+              </p>
+              <p className="text-xs text-indigo-700 font-medium mt-1">
+                Trong tổng {stats.production12Stats.totalShbtInList} SHBT (Danh sách tổng)
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('production12', PROD12_CAT_OVER400)}
+              className="text-left p-4 rounded-xl bg-red-50/80 border border-red-200 hover:border-red-400 hover:shadow-sm transition-all"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-red-700">SHBT có tháng &gt; 400 kW</p>
+              <p className="text-2xl font-black text-red-600 mt-1">
+                {stats.production12Stats.over400Rows.length}
+              </p>
+              <p className="text-xs text-red-700 font-medium mt-1">
+                Chiếm{' '}
+                {stats.production12Stats.matchedShbtRows.length > 0
+                  ? `${((stats.production12Stats.over400Rows.length / stats.production12Stats.matchedShbtRows.length) * 100).toFixed(1)}%`
+                  : '0%'}{' '}
+                tổng KH SHBT
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('production12', PROD12_CAT_UNDER400)}
+              className="text-left p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 hover:border-emerald-400 hover:shadow-sm transition-all"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">SHBT ≤ 400 kW (12 tháng)</p>
+              <p className="text-2xl font-black text-emerald-900 mt-1">
+                {stats.production12Stats.underOrEqual400Rows.length}
+              </p>
+              <p className="text-xs text-emerald-700 font-medium mt-1">
+                Không có tháng nào vượt 400 kW
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onNavigate(
+                  'production12',
+                  stats.production12Stats.missingInProductionCustomers.length > 0
+                    ? PROD12_CAT_MISSING
+                    : PROD12_CAT_OVER400
+                )
+              }
+              className="text-left p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-rose-300 hover:shadow-sm transition-all"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Tổng lượt tháng &gt; 400 kW</p>
+              <p className="text-2xl font-black text-red-600 mt-1">
+                {stats.production12Stats.over400CellCount.toLocaleString('vi-VN')}
+              </p>
+              <p className="text-xs text-slate-500 font-medium mt-1">
+                {stats.production12Stats.missingInProductionCustomers.length > 0
+                  ? `${stats.production12Stats.missingInProductionCustomers.length} SHBT chưa có trong SL 12`
+                  : `Loại trừ ${stats.production12Stats.nonShbtCount} mã ngoài SHBT`}
+              </p>
+            </button>
+          </div>
+
+          {/* Thống kê theo từng tháng (> 400 kW) */}
+          <div className="pt-2 space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Số khách hàng SHBT vượt 400 kW theo từng tháng (bấm vào tháng để xem danh sách)
+            </p>
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-12 gap-2">
+              {stats.production12Stats.monthHeaders.map((monthLabel, idx) => (
+                <button
+                  key={monthLabel}
+                  type="button"
+                  onClick={() => onNavigate('production12', `${PROD12_MONTH_PREFIX}${idx}`)}
+                  className="p-2 rounded-xl bg-rose-50/60 hover:bg-rose-100 border border-rose-200/80 text-center transition-colors"
+                >
+                  <p className="text-[10px] font-mono font-bold text-slate-600 truncate" title={monthLabel}>
+                    {monthLabel.replace(/^SL_/, '')}
+                  </p>
+                  <p className="text-sm font-black text-red-600 mt-0.5">
+                    {stats.production12Stats.monthOver400Counts[idx] || 0}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Bảng xem nhanh KH SHBT có tháng > 400 kW ngay tại Tab Tổng quan */}
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setProduction12OnlyOver400(true)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    production12OnlyOver400
+                      ? 'bg-red-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  Chỉ KH &gt; 400 kW ({stats.production12Stats.over400Rows.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProduction12OnlyOver400(false)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    !production12OnlyOver400
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  Tất cả KH SHBT ({stats.production12Stats.matchedShbtRows.length})
+                </button>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Tìm mã KH, tên KH, địa chỉ, trạm..."
+                  value={production12Query}
+                  onChange={(e) => setProduction12Query(e.target.value)}
+                  className="w-full text-xs border border-slate-200 rounded-xl pl-8 pr-3 py-2 bg-slate-50 focus:bg-white outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+            </div>
+
+            {filteredProduction12Rows.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                Chưa có dữ liệu Sản lượng 12 cho khách hàng SHBT hoặc không tìm thấy kết quả phù hợp.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left border-collapse min-w-[1450px]">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                        <th className="p-2.5 w-10 text-center sticky left-0 bg-slate-100 z-10">STT</th>
+                        <th className="p-2.5 sticky left-10 bg-slate-100 z-10">MA_KHANG</th>
+                        <th className="p-2.5">MA_TRAM</th>
+                        <th className="p-2.5 min-w-[170px]">TEN_KHANG</th>
+                        <th className="p-2.5 min-w-[200px]">DIACHI_CTO</th>
+                        {stats.production12Stats.monthHeaders.map(m => (
+                          <th key={m} className="p-2.5 text-right whitespace-nowrap">
+                            {m.replace(/^SL_/, '')}
+                          </th>
+                        ))}
+                        <th className="p-2.5 text-right whitespace-nowrap bg-slate-200/70 text-slate-800">
+                          BQ 12T
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {filteredProduction12Rows.slice(0, 30).map((item, idx) => {
+                        const r = item.record;
+                        return (
+                          <tr key={`${r.maKhang}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="p-2.5 text-center text-slate-400 font-medium sticky left-0 bg-white z-10">
+                              {idx + 1}
+                            </td>
+                            <td className="p-2.5 font-mono font-bold text-indigo-700 whitespace-nowrap sticky left-10 bg-white z-10">
+                              {r.maKhang}
+                            </td>
+                            <td className="p-2.5 font-mono text-slate-600 whitespace-nowrap">{r.maTram || '-'}</td>
+                            <td className="p-2.5 font-semibold text-slate-900">{r.tenKhang || '-'}</td>
+                            <td className="p-2.5 text-slate-600 max-w-[220px] truncate" title={r.diachiCto}>
+                              {r.diachiCto || '-'}
+                            </td>
+                            {stats.production12Stats.monthHeaders.map((_, mIdx) => {
+                              const val = r.monthlyValues[mIdx] ?? 0;
+                              const isOver400 = val > SHBT_HIGH_PRODUCTION_THRESHOLD;
+                              return (
+                                <td
+                                  key={mIdx}
+                                  className={`p-2.5 text-right font-mono whitespace-nowrap ${
+                                    isOver400
+                                      ? 'text-red-600 bg-red-50 font-extrabold'
+                                      : 'text-slate-700 font-medium'
+                                  }`}
+                                >
+                                  {val.toLocaleString('en-US')}
+                                </td>
+                              );
+                            })}
+                            <td
+                              className={`p-2.5 text-right font-mono font-bold whitespace-nowrap bg-slate-50 ${
+                                r.tongBq12Thang > SHBT_HIGH_PRODUCTION_THRESHOLD ? 'text-red-600' : 'text-slate-900'
+                              }`}
+                            >
+                              {r.tongBq12Thang.toLocaleString('en-US')}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {filteredProduction12Rows.length > 30 && (
+                  <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+                    <span>
+                      Đang hiển thị 30 / {filteredProduction12Rows.length} khách hàng SHBT phù hợp.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigate(
+                          'production12',
+                          production12OnlyOver400 ? PROD12_CAT_OVER400 : PROD12_CAT_ALL_SHBT
+                        )
+                      }
+                      className="font-bold text-rose-600 hover:text-rose-700 hover:underline"
+                    >
+                      Xem đầy đủ tất cả {filteredProduction12Rows.length} khách hàng →
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

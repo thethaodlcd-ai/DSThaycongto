@@ -14,6 +14,11 @@ import {
   MonthlyInvoiceRecord,
   parseMonthlyInvoiceExcelFile,
 } from '../utils/invoiceUtils';
+import {
+  buildProduction12FromMatrix,
+  parseProduction12ExcelFile,
+  Production12Dataset,
+} from '../utils/production12Utils';
 
 const SPREADSHEET_ID = '1eAoUT8U-vRVU8RBF8TrdvFoZmRiEzRR1Tnq3oiwgia0';
 
@@ -125,6 +130,9 @@ export function useGoogleSheets(accessToken: string | null) {
   const [defaultMonthlyInvoices, setDefaultMonthlyInvoices] = useState<MonthlyInvoiceRecord[]>([]);
   const [uploadedMonthlyInvoices, setUploadedMonthlyInvoices] = useState<MonthlyInvoiceRecord[] | null>(null);
   const [invoiceFileName, setInvoiceFileName] = useState<string | null>(null);
+  const [defaultProduction12, setDefaultProduction12] = useState<Production12Dataset | null>(null);
+  const [uploadedProduction12, setUploadedProduction12] = useState<Production12Dataset | null>(null);
+  const [production12FileName, setProduction12FileName] = useState<string | null>(null);
 
   const fetchCustomers = useCallback(async () => {
     setLoading(true);
@@ -158,6 +166,7 @@ export function useGoogleSheets(accessToken: string | null) {
         let nlmtSheetTitle = null;
         let assigneeSheetTitle = null;
         let invoiceSheetTitle = null;
+        let production12SheetTitle = null;
         for (const s of metaData.sheets) {
           const title = `${s.properties.title}`.toLowerCase();
           if (title.includes('phải thay định kỳ') || title === 'danh sách phải thay định kỳ') {
@@ -189,6 +198,9 @@ export function useGoogleSheets(accessToken: string | null) {
           }
           if (title.includes('hóa đơn') || title.includes('hoa don')) {
             invoiceSheetTitle = s.properties.title;
+          }
+          if (title.includes('sản lượng') || title.includes('san luong')) {
+            production12SheetTitle = s.properties.title;
           }
           if (s.properties.sheetId === 1131885151) tiSheetTitle = s.properties.title;
           if (s.properties.sheetId === 1880586484) sourcePointsSheetTitle = s.properties.title;
@@ -540,10 +552,29 @@ export function useGoogleSheets(accessToken: string | null) {
           }
         }
 
+        let fetchedProduction12: Production12Dataset | null = null;
+        if (production12SheetTitle) {
+          try {
+            const p12Res = await fetch(
+              `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${encodeURIComponent(production12SheetTitle)}!A1:Z`,
+              { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+            if (p12Res.ok) {
+              const rawP12Data = await p12Res.json();
+              if (rawP12Data.values && Array.isArray(rawP12Data.values)) {
+                fetchedProduction12 = buildProduction12FromMatrix(rawP12Data.values);
+              }
+            }
+          } catch (e) {
+            console.error("Failed to fetch Sản lượng 12 sheet", e);
+          }
+        }
+
         setStationNames(fetchedStationNames);
         setDefaultContractMap(fetchedContractMap);
         setDefaultAssigneeMap(fetchedAssigneeMap);
         setDefaultMonthlyInvoices(fetchedInvoices);
+        setDefaultProduction12(fetchedProduction12);
         setTiCustomers(fetchedTiData);
         setSourcePoints(fetchedSourcePointsData);
         setTiSourcePoints(fetchedTiSourcePointsData);
@@ -562,6 +593,7 @@ export function useGoogleSheets(accessToken: string | null) {
         const url10 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Danh sách KH NLMT, 3P GT')}`;
         const url11 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Giao lấy giấy tở')}`;
         let invoiceGid = '1762772381';
+        let production12Gid = '1477711228';
         try {
           const htmlRes = await fetch(`https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/htmlview`);
           if (htmlRes.ok) {
@@ -574,15 +606,23 @@ export function useGoogleSheets(accessToken: string | null) {
             if (invMatch?.[2]) {
               invoiceGid = invMatch[2];
             }
+            const prodMatch = matches.find(m => {
+              const lower = m[1].toLowerCase();
+              return lower.includes('sản lượng') || lower.includes('san luong');
+            });
+            if (prodMatch?.[2]) {
+              production12Gid = prodMatch[2];
+            }
           }
         } catch {
-          // Fallback to default gid 1762772381
+          // Fallback to default gids
         }
 
         const url12 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=${invoiceGid}`;
+        const url13 = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=${production12Gid}`;
 
         try {
-          const [text1, text2, text3, text4, text5, text6, text7, text8, text9, text10, text11, text12] = await Promise.all([
+          const [text1, text2, text3, text4, text5, text6, text7, text8, text9, text10, text11, text12, text13] = await Promise.all([
             fetch(url1).then(r => r.text()),
             fetch(url2).then(r => r.text()),
             fetch(url3).then(r => r.text()).catch(() => ''),
@@ -594,7 +634,8 @@ export function useGoogleSheets(accessToken: string | null) {
             fetch(url9).then(r => r.text()).catch(() => ''),
             fetch(url10).then(r => r.text()).catch(() => ''),
             fetch(url11).then(r => r.text()).catch(() => ''),
-            fetch(url12).then(r => r.text()).catch(() => '')
+            fetch(url12).then(r => r.text()).catch(() => ''),
+            fetch(url13).then(r => r.text()).catch(() => '')
           ]);
 
           let parsedMain: Customer[] = [];
@@ -891,10 +932,25 @@ export function useGoogleSheets(accessToken: string | null) {
             });
           }
 
+          let fetchedProduction12: Production12Dataset | null = null;
+          if (text13) {
+            Papa.parse(text13, {
+              header: false,
+              skipEmptyLines: true,
+              complete: (results) => {
+                const data = results.data as string[][];
+                if (data.length > 0) {
+                  fetchedProduction12 = buildProduction12FromMatrix(data);
+                }
+              }
+            });
+          }
+
           setStationNames(fetchedStationNames);
           setDefaultContractMap(fetchedContractMap);
           setDefaultAssigneeMap(fetchedAssigneeMap);
           setDefaultMonthlyInvoices(fetchedInvoices);
+          setDefaultProduction12(fetchedProduction12);
           setTiCustomers(fetchedTiData);
           setSourcePoints(fetchedSourcePointsData);
           setTiSourcePoints(fetchedTiSourcePointsData);
@@ -950,6 +1006,17 @@ export function useGoogleSheets(accessToken: string | null) {
     setInvoiceFileName(null);
   }, []);
 
+  const importProduction12File = useCallback(async (file: File) => {
+    const parsed = await parseProduction12ExcelFile(file);
+    setUploadedProduction12(parsed);
+    setProduction12FileName(file.name);
+  }, []);
+
+  const resetProduction12File = useCallback(() => {
+    setUploadedProduction12(null);
+    setProduction12FileName(null);
+  }, []);
+
   const enrichedCustomers = useMemo(() => {
     const activeContractMap = uploadedContractMap ?? defaultContractMap;
     const activeAssigneeMap = uploadedAssigneeMap ?? defaultAssigneeMap;
@@ -968,6 +1035,8 @@ export function useGoogleSheets(accessToken: string | null) {
     [uploadedMonthlyInvoices, defaultMonthlyInvoices, enrichedCustomers]
   );
 
+  const production12Data = uploadedProduction12 ?? defaultProduction12;
+
   return {
     customers: enrichedCustomers,
     tiCustomers,
@@ -975,6 +1044,7 @@ export function useGoogleSheets(accessToken: string | null) {
     tiSourcePoints,
     stationNames,
     monthlyInvoices,
+    production12Data,
     loading,
     error,
     fetchCustomers,
@@ -987,5 +1057,8 @@ export function useGoogleSheets(accessToken: string | null) {
     importMonthlyInvoiceFile,
     resetMonthlyInvoiceFile,
     invoiceFileName,
+    importProduction12File,
+    resetProduction12File,
+    production12FileName,
   };
 }
