@@ -77,6 +77,7 @@ export const TRACKED_INVOICE_CUSTOMERS: TrackedInvoiceCustomerConfig[] = [
   { id: 14, key: 'tracked_14', displayName: 'Trường tiểu học Cao Văn Ngọc đặc khu Côn Đảo' },
   { id: 15, key: 'tracked_15', displayName: 'Công an đặc khu Côn Đảo' },
   { id: 16, key: 'tracked_16', displayName: 'Công ty TNHH Thu Tâm Côn Đảo' },
+  { id: 17, key: 'tracked_17', displayName: 'Trung tâm Y tế Quân dân y đặc khu Côn Đảo' },
 ];
 
 export interface InvoiceCustomerGroup {
